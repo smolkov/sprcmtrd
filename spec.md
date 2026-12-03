@@ -1110,8 +1110,26 @@ runs the event loop and always restores the terminal, also on panic
   one shared time axis with a vertical cursor and trigger marker. Scrolls when
   the shown channels don't fit (see Plots).
 - **Footer:** key hints for the current mode and status (loading, errors, cursor values).
-- **Overlays:** file picker, info, help. Drawn on top of the main layout with a
-  cleared background.
+- **Overlays:** file picker, info, help, configuration, phasors. Drawn on top
+  of the main layout with a cleared background.
+- **Phasors overlay** (`P`, binding `phasors`; toggles like `i`): the
+  fundamental phasors of the shown analog channels over one cycle of
+  `Recording::rms_seconds` ending at the cursor (the window of the RMS and
+  harmonics views), on the side from `p`, from
+  `analysis::harmonics::spectrum_fitted`. Title `Phasors at <cursor time>`.
+  Top half: a phasor diagram (ratatui `Canvas`, braille, about square; axes and
+  unit circle muted), one line from the origin per channel in its plot color
+  with its id at the tip, each quantity (V, A, others) scaled to its largest,
+  angles relative to the first channel with a fundamental. Beside it, as many
+  of these sections as fit, the others scroll below (`↑` / `↓`, `Home` /
+  `End`): a header line (`1 cycle at 50.000 Hz · angles to IA · primary`);
+  `Fundamental` (`channel | unit | RMS | angle`, `-` without a value); per
+  A/B/C group of the shown channels `Symmetrical components` (`+ - 0 -/+`, a
+  component below 1e-6 of the largest as `0`); `Harmonics in % of the
+  fundamental` (`channel | THD 2–max | 2 … 9`). Below an inner size of 60 × 16
+  there is no diagram. `←` / `→`, `H` / `L` and `t` move the cursor with the
+  overlay open, so it follows. Without a recording or a line frequency a footer
+  message instead.
 - **Small terminals:** minimum supported size 80×24. Below that, show a
   "terminal too small" message instead of a broken layout.
 
@@ -1258,6 +1276,7 @@ runs the event loop and always restores the terminal, also on panic
 | `f`                 | Toggle waveform / harmonics over time    |
 | `1` … `9`           | Harmonics view: show / hide order 1 … 9  |
 | `z`                 | Toggle waveform / impedance trajectories |
+| `P`                 | Phasors overlay at the cursor            |
 | `g`                 | Group phases / one plot per channel      |
 | `T`                 | Next color theme (not saved)             |
 | `Ctrl+,`, `c`       | Open configuration overlay               |

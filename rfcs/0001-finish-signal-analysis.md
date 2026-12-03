@@ -103,20 +103,12 @@ within ½ f₀ of the nominal frequency".
 
 ### TUI phasor overlay
 
-- Key `P`, binding `phasors_overlay` **(proposal)**; toggles like `i` and `?`.
-  Needs a recording with a line frequency; else a footer message.
-- Window: one cycle of `Recording::rms_seconds` ending at the cursor (the
-  window of the RMS and harmonics views), side from `p`.
-- Content, top to bottom, scrolls with the help keys when it does not fit:
-  1. Phasor diagram (ratatui `Canvas`, braille, as the impedance view): one
-     line from the origin per shown analog channel, scaled per unit (V and A
-     each to their largest, so both are visible), angle relative to the first
-     shown channel. Square at least 20 × 10 cells; left out below 80 × 24.
-  2. Table `channel | unit | magnitude | angle`, `-` for a missing value.
-  3. Per three-phase group `+ - 0 -/+ %`, as `phasors`.
-  4. Per channel fundamental RMS, THD 2 … max, and orders 2 … 9 in %.
-- Library only: `analysis::phasor`, `sequence`, `harmonics`; the widget
-  formats. New file `tui/widgets/phasors.rs`.
+Built as [Phasors overlay](../spec.md#layout) says: key `P` (binding
+`phasors`), one cycle of `Recording::rms_seconds` ending at the cursor,
+diagram in the top half with as many text sections beside it as fit, the
+rest scrolls below; it follows the cursor. **(changed)** The diagram is
+left out below an inner size of 60 × 16 instead of below a terminal of
+80 × 24, which is never drawn (the terminal-too-small message).
 
 ## Testing
 
@@ -127,8 +119,9 @@ within ½ f₀ of the nominal frequency".
   into a temporary directory (no user data in `tests/data`): `frequency
   --cycles 10`, `frequency` source header and CSV column, `harmonics --at`,
   `harmonics --frequency 50` unchanged.
-- TUI: render test of the overlay on `fault_1999.cfg` (`TestBackend`), key
-  binding test for `P`, too small terminal leaves out the diagram.
+- TUI: render test of the overlay on `fault_1999.cfg` (`TestBackend`) at
+  110 × 40 and 80 × 24, keys `P`, `p`, `Esc`, cursor and scroll with the
+  overlay open, no recording.
 
 ## Implementation plan
 
@@ -151,7 +144,7 @@ within ½ f₀ of the nominal frequency".
    - Result: no false harmonics off nominal
    - Tests: unit and CLI tests above
 4. **TUI phasor overlay**
-   - Status: todo
+   - Status: done
    - Files: `src/tui/widgets/phasors.rs`, `src/tui/app.rs`,
      `src/tui/keys.rs`, `spec.md`
    - Result: `P` shows phasors, sequences and harmonics at the cursor
