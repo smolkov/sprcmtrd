@@ -598,12 +598,18 @@ Harmonic spectrum and total harmonic distortion per channel at one moment.
 
 System frequency over time and its rate of change (alias `freq`).
 
-- Arguments: `<FILE>`, `--channel <CH>` (analog; default the first channel
-  with a voltage unit, else the first analog channel; a binary channel is an
-  error), `--method crossings|phasor` (default crossings), `--from` / `--to`,
+- Arguments: `<FILE>`, `--channel <CH>` (analog; a binary channel is an
+  error), `--method crossings|phasor` (default phasor), `--from` / `--to`,
   `--step` (as in `trend`), `--cycles <N>` (measurement length, default 1;
   whole with crossings), `--frequency <Hz>` (nominal, default the line
   frequency), `--format text|csv|json`; global `--secondary`.
+- Source: with `--channel`, that channel. Without, the phasor method picks
+  the source per row as `trend` does (`analysis::frequency::sources`,
+  positive sequence of the voltage groups first), so the image of a single
+  phase off nominal drops out; the crossings method needs one waveform and
+  measures the strongest voltage with zero crossings, else current
+  (`frequency::Track`), else the first voltage, else the first analog
+  channel. Until 1.0 the default was crossings on the first voltage.
 - Crossings: rising zero crossings, linearly interpolated, with hysteresis
   (armed below −5 % of the channel's peak); f = N / (time from the first to the
   last of the N + 1 crossings up to the row). None across a missing value, or
@@ -616,16 +622,20 @@ System frequency over time and its rate of change (alias `freq`).
   start at it: their turn is only the rest, so it can't wrap (5 Hz off turns
   a whole turn in 200 ms). Valid within ½ f₀ of the nominal frequency. None
   when a phasor is below 5 % of the channel's peak.
-- ROCOF: against the measurement of the N cycles before, over the time between
-  the middles of both measurements.
-- Text: header lines (channel, method, nominal, min / max / mean frequency with
-  times, largest ROCOF) and a table `time | f | Δf | df/dt`. CSV:
-  `time_ms,frequency_hz,deviation_hz,rocof_hz_per_s`. JSON: `channel`,
-  `method`, `nominal`, `cycles`, `samples`, `step_samples`, `summary`
-  (`min`, `max`, `rocof` as `value` / `time_s`, `mean`) and `points[]`
-  (`time_s`, `frequency`, `deviation`, `rocof`). Missing values as in `trend`.
-- Library: `analysis::frequency` (`series`, `crossings`, `from_crossings`,
-  `from_turn`, `summary`); `trend` uses `from_turn` too.
+- ROCOF: against the measurement of the N cycles before (of the same
+  source), over the time between the middles of both measurements.
+- Text: header lines (`Channel` or, with the automatic source, `Source` with
+  the sources used as in `trend`, method, nominal, min / max / mean frequency
+  with times, largest ROCOF) and a table `time | f | Δf | df/dt`, with a
+  column `f from` after `f` when more than one source is used. CSV:
+  `time_ms,frequency_hz,deviation_hz,rocof_hz_per_s`, with the automatic
+  source `time_ms,source,frequency_hz,…`. JSON: `channel` (`index`, `id`,
+  `unit`) or `sources[]` (`id`, `channels`), `method`, `nominal`, `cycles`,
+  `samples`, `step_samples`, `summary` (`min`, `max`, `rocof` as `value` /
+  `time_s`, `mean`) and `points[]` (`time_s`, `frequency`, `deviation`,
+  `rocof`, with the automatic source `source`). Missing values as in `trend`.
+- Library: `analysis::frequency` (`series`, `series_from`, `sources`,
+  `crossings`, `from_crossings`, `from_turn`, `summary`); `trend` uses `at`.
 
 ### `trend` command
 

@@ -531,35 +531,41 @@ time       f [Hz]  IA [A]  IB [A]  IC [A]  I+ [A]  I- [A]  I0 [A]  I-/+
 sprcmtrd frequency tests/data/reclose_1999_ascii.cfg --from -60 --to 120
 ```
 
-The voltage of phase A at the fault: the phase jump at the inception shows as a
-short frequency excursion, and after the breaker opens there is no signal left
-to measure.
+The positive sequence of the voltages through the fault: it stays within a few
+mHz of 50 Hz, where the zero crossings of phase A alone (`--method crossings`)
+show the phase jump at the inception as an excursion to 52.3 Hz. After the
+breaker opens there is no signal left to measure.
 
 ```
 File       tests/data/reclose_1999_ascii.cfg
-Channel    A4 VA [kV]
-Method     zero crossings over 1 cycle (20 samples), every 1 cycle (10 rows)
+Source     V+ (VA VB VC)
+Method     phasor over 1 cycle (20 samples), every 1 cycle (10 rows)
 Nominal    50 Hz
-Frequency  min 50.000 Hz at 40.0 ms, max 52.253 Hz at 20.0 ms, mean 50.367 Hz
-ROCOF      largest -115.154 Hz/s at 40.0 ms
+Frequency  min 49.987 Hz at 0.0 ms, max 50.021 Hz at 80.0 ms, mean 50.003 Hz
+ROCOF      largest +1.300 Hz/s at 20.0 ms
 
 time      f [Hz]  Δf [Hz]  df/dt [Hz/s]
 -60.0 ms  50.000  0.000    0.000
 -40.0 ms  50.000  0.000    0.000
 -20.0 ms  50.000  0.000    0.000
-0.0 ms    51.053  +1.053   +53.174
-20.0 ms   52.253  +2.253   +62.022
-40.0 ms   50.000  0.000    -115.154
+0.0 ms    49.987  -0.013   -0.656
+20.0 ms   50.013  +0.013   +1.300
+40.0 ms   50.000  0.000    -0.644
 60.0 ms   50.000  0.000    0.000
-80.0 ms   50.000  0.000    0.000
-100.0 ms  50.000  0.000    0.000
+80.0 ms   50.021  +0.021   +1.027
+100.0 ms  -       -        -
 120.0 ms  -       -        -
 ```
 
-- One channel, by default the first voltage channel (`--channel` for another).
-- `--method crossings` (default): the frequency of the last `--cycles` periods
-  between rising zero crossings. `--method phasor`: the turn of the fundamental
-  phasor between two windows of `--cycles` cycles, as a relay measures it.
+- `--method phasor` (default): the turn of the fundamental phasor between two
+  windows of `--cycles` cycles, as a relay measures it. Without `--channel` it
+  measures, per row, the positive sequence of the voltages, else of the
+  currents, else single channels, as `trend` does; `Source` lists the ones
+  used and a column `f from` shows them per row when there is more than one.
+- `--method crossings`: the frequency of the last `--cycles` periods between
+  rising zero crossings of one channel, by default the strongest voltage.
+- `--channel` measures one channel with either method. Until 1.0 the default
+  was the zero crossings of the first voltage channel.
 - `Δf` is the deviation from the nominal frequency, `df/dt` the rate of change
   (ROCOF) against the measurement of the cycles before.
 - For frequency events (generator trips, islanding) measure over more cycles,

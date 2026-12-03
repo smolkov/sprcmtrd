@@ -1161,6 +1161,11 @@ fn trend_sequence_names_differ_from_the_phases() {
 /// trigger: currents IA, IB, IC (100 A peak) first, then voltages VA, VB, VC
 /// (60 kV peak, 0 before `voltage_on` s).
 fn write_off_nominal(dir: &std::path::Path, f: f64, voltage_on: f64) -> std::path::PathBuf {
+    write_off_nominal_samples(dir, f, voltage_on, 1600)
+}
+
+/// [`write_off_nominal`] with `samples` samples (4 kHz).
+fn write_off_nominal_samples(dir: &std::path::Path, f: f64, voltage_on: f64, samples: usize) -> std::path::PathBuf {
     let mut cfg = String::from("S,D,1999\n6,6A,0D\n");
     for (i, (id, unit)) in ["IA", "IB", "IC", "VA", "VB", "VC"]
         .iter()
@@ -1170,9 +1175,9 @@ fn write_off_nominal(dir: &std::path::Path, f: f64, voltage_on: f64) -> std::pat
         let phase = &id[1..];
         cfg += &format!("{},{id},{phase},LINE,{unit},0.001,0,0,-1e9,1e9,1,1,P\n", i + 1);
     }
-    cfg += "50\n1\n4000,1600\n01/01/2020,00:00:00.000000\n01/01/2020,00:00:00.000000\nASCII\n1\n";
+    cfg += &format!("50\n1\n4000,{samples}\n01/01/2020,00:00:00.000000\n01/01/2020,00:00:00.000000\nASCII\n1\n");
     let mut dat = String::new();
-    for k in 0..1600 {
+    for k in 0..samples {
         let t = k as f64 / 4000.0;
         dat += &format!("{},{}", k + 1, k * 250);
         for i in 0..6 {
@@ -1829,6 +1834,8 @@ fn frequency_through_the_fault() {
         .args([
             "frequency",
             "tests/data/reclose_1999_ascii.cfg",
+            "--method",
+            "crossings",
             "--from",
             "-60",
             "--to",
@@ -1871,6 +1878,8 @@ fn frequency_through_the_fault() {
         .args([
             "frequency",
             "tests/data/reclose_1999_ascii.cfg",
+            "--method",
+            "crossings",
             "--cycles",
             "5",
             "--format",
@@ -1891,6 +1900,75 @@ fn frequency_through_the_fault() {
 }
 
 #[test]
+fn frequency_from_the_positive_sequence() {
+    let dir = tempfile::tempdir().unwrap();
+    // 55 Hz, 1 s: over 10 cycles a 5 Hz offset turns a whole turn, which
+    // must not wrap.
+    let path = write_off_nominal_samples(dir.path(), 55.0, 0.0, 4000);
+    cmd()
+        .arg("frequency")
+        .arg(&path)
+        .args(["--cycles", "10"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Source     V+ (VA VB VC)\n"))
+        .stdout(predicate::str::contains("phasor over 10 cycles (80 samples)").not())
+        .stdout(predicate::str::contains("mean 55.000 Hz"))
+        .stdout(predicate::str::contains("f from").not());
+
+    let out = cmd()
+        .arg("frequency")
+        .arg(&path)
+        .args(["--from", "100", "--to", "120", "--step", "10ms", "--format", "csv"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "time_ms,source,frequency_hz,deviation_hz,rocof_hz_per_s");
+    assert_eq!(lines.len(), 4, "{text}");
+    for line in &lines[1..] {
+        let cells: Vec<&str> = line.split(',').collect();
+        assert_eq!(cells[1], "V+", "{text}");
+        assert!((cells[2].parse::<f64>().unwrap() - 55.0).abs() < 1e-3, "{text}");
+    }
+
+    let out = cmd()
+        .arg("frequency")
+        .arg(&path)
+        .args(["--to", "60", "--format", "json"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["channel"], serde_json::Value::Null);
+    assert_eq!(v["sources"][0]["id"], "V+");
+    assert_eq!(v["sources"][0]["channels"], serde_json::json!(["VA", "VB", "VC"]));
+    assert_eq!(v["points"][0]["source"], "V+");
+
+    // The voltages come on at 200 ms: the currents before.
+    let path = write_off_nominal_samples(dir.path(), 50.0, 0.2, 1600);
+    cmd()
+        .arg("frequency")
+        .arg(&path)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Source     V+ (VA VB VC), else I+ (IA IB IC)\n",
+        ))
+        .stdout(predicate::str::is_match(r"\n59\.8 ms +50\.000 +I\+ ").unwrap())
+        .stdout(predicate::str::is_match(r"\n299\.8 ms +50\.000 +V\+ ").unwrap());
+
+    // --channel measures that channel only, as before.
+    cmd()
+        .arg("frequency")
+        .arg(&path)
+        .args(["--channel", "IA"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Channel    A1 IA [A]"));
+}
+
+#[test]
 fn frequency_errors() {
     cmd()
         .args(["frequency", "tests/data/fault_2013.cfg", "--channel", "TRIP_A"])
@@ -1898,7 +1976,14 @@ fn frequency_errors() {
         .failure()
         .stderr(predicate::str::contains("TRIP_A is a binary channel"));
     cmd()
-        .args(["frequency", "tests/data/fault_2013.cfg", "--cycles", "1.5"])
+        .args([
+            "frequency",
+            "tests/data/fault_2013.cfg",
+            "--method",
+            "crossings",
+            "--cycles",
+            "1.5",
+        ])
         .assert()
         .failure()
         .stderr(predicate::str::contains("give --cycles as a whole number"));

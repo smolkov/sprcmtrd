@@ -188,6 +188,9 @@ pub struct Point {
     /// Rate of change in Hz/s against the measurement of the `N` cycles
     /// before, over the time between their middles.
     pub rocof: Option<f64>,
+    /// Position of the [`Candidate`] measured, for [`series_from`]; `None`
+    /// from [`series`] and where nothing could be measured.
+    pub source: Option<usize>,
 }
 
 /// Frequency of `ch` at every `step`-th sample within `range`, measured over
@@ -249,6 +252,7 @@ pub fn series(
                 time: time[last],
                 frequency: now.map(|m| m.frequency),
                 rocof,
+                source: None,
             }
         })
         .collect()
@@ -344,6 +348,19 @@ pub fn at(
     candidates: &[Candidate],
     side: Side,
 ) -> Option<(f64, usize)> {
+    measure_at(channels, time, end, samples, frequency, candidates, side).map(|(m, n)| (m.frequency, n))
+}
+
+/// [`at`] with the whole measurement.
+fn measure_at(
+    channels: &[&AnalogChannel],
+    time: &[f64],
+    end: usize,
+    samples: usize,
+    frequency: f64,
+    candidates: &[Candidate],
+    side: Side,
+) -> Option<(Measured, usize)> {
     candidates.iter().enumerate().find_map(|(n, c)| {
         let phasor = |w: &Window| -> Option<Complex> {
             let p = |i: usize| phasor::phasor(channels[i], time, w, side).ok();
@@ -353,8 +370,49 @@ pub fn at(
             }
         };
         let level = MIN_LEVEL * c.peak;
-        tracked(&phasor, time, end, samples, frequency, level).map(|m| (m.frequency, n))
+        tracked(&phasor, time, end, samples, frequency, level).map(|m| (m, n))
     })
+}
+
+/// The frequency at every `step`-th sample within `range` from the turn of
+/// the phasor, as [`at`]: per point from the first of `candidates` with a
+/// signal, measured over `samples` samples of the nominal `frequency`. The
+/// ROCOF compares with the measurement of the same source `samples`
+/// earlier. The first point is the first one where two windows fit.
+#[allow(clippy::too_many_arguments)]
+pub fn series_from(
+    channels: &[&AnalogChannel],
+    time: &[f64],
+    range: Range<usize>,
+    samples: usize,
+    step: usize,
+    frequency: f64,
+    candidates: &[Candidate],
+    side: Side,
+) -> Vec<Point> {
+    if samples == 0 || step == 0 {
+        return Vec::new();
+    }
+    let measure =
+        |end: usize, candidates: &[Candidate]| measure_at(channels, time, end, samples, frequency, candidates, side);
+    let first = range.start.max(2 * samples - 1);
+    (first..range.end.min(time.len()))
+        .step_by(step)
+        .map(|last| {
+            let now = measure(last, candidates);
+            let rocof = now.and_then(|(m, n)| {
+                let (m0, _) = measure(last.checked_sub(samples)?, &candidates[n..=n])?;
+                (m.center() > m0.center()).then(|| (m.frequency - m0.frequency) / (m.center() - m0.center()))
+            });
+            Point {
+                end: last,
+                time: time[last],
+                frequency: now.map(|(m, _)| m.frequency),
+                rocof,
+                source: now.map(|(_, n)| n),
+            }
+        })
+        .collect()
 }
 
 /// [`turn_with`] at the nominal `frequency`, then measured again with
@@ -834,6 +892,48 @@ mod tests {
         for f in frequencies(&c) {
             assert!(close(f.unwrap().0, 55.0, 0.01), "{f:?}");
         }
+    }
+
+    #[test]
+    fn series_from_the_positive_sequence() {
+        let c = phases_recording(&[
+            ("VA", "A", "V", &phase(90.0, 55.0, 0)),
+            ("VB", "B", "V", &phase(86.4, 55.0, 1)),
+            ("VC", "C", "V", &phase(90.0, 55.0, 2)),
+        ]);
+        let ch: Vec<_> = c.analog_channels().collect();
+        let candidates = sources(&ch, Side::Primary);
+        // Windows of 4 cycles (320 samples): the first point needs two.
+        let points = series_from(&ch, c.time(), 0..c.len(), 320, 40, 50.0, &candidates, Side::Primary);
+        assert_eq!(points[0].end, 639);
+        assert_eq!(points.len(), 25);
+        for p in &points {
+            assert_eq!(p.source, Some(0), "{p:?}");
+            assert!(close(p.frequency.unwrap(), 55.0, 0.001), "{p:?}");
+        }
+        // The ROCOF needs a measurement 4 cycles earlier.
+        assert!(
+            points
+                .iter()
+                .filter(|p| p.end >= 959)
+                .all(|p| p.rocof.unwrap().abs() < 0.05)
+        );
+        let quiet = phases_recording(&[("VA", "A", "V", &|_| 0.0)]);
+        let ch: Vec<_> = quiet.analog_channels().collect();
+        assert!(
+            series_from(
+                &ch,
+                quiet.time(),
+                0..quiet.len(),
+                80,
+                80,
+                50.0,
+                &sources(&ch, Side::Primary),
+                Side::Primary
+            )
+            .iter()
+            .all(|p| p.frequency.is_none() && p.source.is_none())
+        );
     }
 
     #[test]

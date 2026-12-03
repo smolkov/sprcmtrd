@@ -294,11 +294,12 @@ pub enum Command {
 
     /// System frequency over time and its rate of change (ROCOF).
     ///
-    /// Measured on one channel (default: the first voltage) over --cycles
-    /// cycles ending at each row: the periods between rising zero crossings,
-    /// or the turn of the phasor (with frequency tracking). The ROCOF compares
-    /// each measurement with the one of the cycles before it. For frequency
-    /// events use more cycles, e.g. --cycles 5 --step 100ms.
+    /// Measured over --cycles cycles ending at each row: the turn of the
+    /// phasor (with frequency tracking) or the periods between rising zero
+    /// crossings. Without --channel the phasor comes from the voltages
+    /// (positive sequence) if they have a signal, else the currents. The
+    /// ROCOF compares each measurement with the one of the cycles before it.
+    /// For frequency events use more cycles, e.g. --cycles 5 --step 100ms.
     ///
     /// Examples:
     ///   sprcmtrd frequency fault.cfg
@@ -963,12 +964,13 @@ pub struct FrequencyArgs {
     /// Any file of the recording (.cfg, .dat, .cff, ...).
     #[arg(value_hint = ValueHint::FilePath, add = ArgValueCompleter::new(recordings))]
     pub file: PathBuf,
-    /// Analog channel to measure (index or id). Default: the first voltage
-    /// channel, else the first analog channel.
+    /// Analog channel to measure (index or id). Default: the positive
+    /// sequence of the voltages, else the currents (with --method crossings
+    /// the strongest voltage, else current).
     #[arg(long)]
     pub channel: Option<String>,
     /// How the frequency is measured.
-    #[arg(long, value_enum, default_value_t = FrequencyMethod::Crossings)]
+    #[arg(long, value_enum, default_value_t = FrequencyMethod::Phasor)]
     pub method: FrequencyMethod,
     /// Start of the time range in ms relative to the trigger.
     #[arg(long, allow_hyphen_values = true)]

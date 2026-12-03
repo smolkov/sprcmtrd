@@ -79,11 +79,9 @@ within ½ f₀ of the nominal frequency".
 - `--channel <CH>`: one channel, as now; `--method crossings` without
   `--channel` uses the strongest voltage, else current (the choice of
   `frequency::Track`) instead of the first voltage.
-- Text: header `Source` instead of `Channel` (`uL+ (uL1E uL2E uL3E), else
-  A9 uNEcalc`, as `trend`), and a column `f from` when more than one source is
-  used. CSV: column `source` after `time_ms`. JSON: `channel` is replaced by
-  `sources[]` (`id`, `channels`), each point gets `source`. **(proposal)**
-  `channel` stays in JSON when `--channel` is given.
+- Built as [`frequency`](../spec.md#frequency-command) says: with the
+  automatic source a `Source` header, `f from`, CSV `source` and JSON
+  `sources[]`; with `--channel` the 1.0 output.
 
 ### `harmonics`: fitted window
 
@@ -141,7 +139,7 @@ within ½ f₀ of the nominal frequency".
      right at 55 Hz
    - Tests: unit tests above
 2. **`frequency` from the positive sequence**
-   - Status: todo
+   - Status: done
    - Files: `src/command/frequency.rs`, `src/args.rs`, `spec.md`,
      `readme.md`, `tests/cli.rs`
    - Result: automatic source, `Source` header, CSV/JSON fields
@@ -168,8 +166,8 @@ within ½ f₀ of the nominal frequency".
 Accepted with the proposals (2026-12-03):
 
 1. `frequency`: the default method becomes `phasor`, so the default source
-   can be the positive sequence. Changes the 1.0 output; noted in the
-   changelog of the release.
+   can be the positive sequence. Changes the 1.0 output; the spec, help
+   and user documentation say so.
 2. `harmonics --frequency`: a fixed window at that frequency, no
    measurement.
 3. Overlay key `P`.
