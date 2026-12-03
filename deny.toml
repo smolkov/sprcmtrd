@@ -3,6 +3,9 @@
 [advisories]
 # No ignored advisories: an unmaintained or vulnerable crate fails the check.
 ignore = []
+# A yanked crate in Cargo.lock fails too: `cargo publish` only warns, and
+# `cargo install --locked` would build the published crate with it.
+yanked = "deny"
 
 [bans]
 # Two versions of a crate are common in a tree this size; not an error.

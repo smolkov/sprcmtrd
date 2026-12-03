@@ -106,7 +106,7 @@ say crates.io is part of the workflow, with the one-time setup; the manual
 ## Implementation plan
 
 1. **No yanked crates**
-   - Status: todo
+   - Status: done
    - Files: `deny.toml`, `Cargo.lock`
    - Result: `cargo deny` fails on a yanked crate; `pin-project-lite` 0.2.19
    - Tests: `cargo deny` before and after the update, all tests
