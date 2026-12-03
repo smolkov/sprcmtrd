@@ -1018,16 +1018,26 @@ Windows, and a build with the minimum Rust version.
 
 ### Releasing
 
-1. Set the new version in `Cargo.toml` and commit.
-2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`
+1. Set the new version in `Cargo.toml` on a branch (`release-0.2.0`), open a
+   pull request and merge it.
+2. Tag `main` and push: `git tag -a v0.2.0 -m "sprcmtrd 0.2.0" && git push origin v0.2.0`
 3. Approve the deployment: the `Publish release` job of the run waits in
-   GitHub Actions ("Review deployments", environment `release`).
+   GitHub Actions ("Review deployments", environment `release`). The
+   approval covers the GitHub release and crates.io.
 
 `.github/workflows/release.yml` checks that the tag matches the `Cargo.toml`
-version, runs the tests, builds the binaries for all platforms and publishes a
-GitHub release with the archives (binary, README, licenses), Debian packages
-for the Linux targets, `SHA256SUMS`, build provenance attestations and
-generated release notes.
+version and is on `main`, runs the tests, `cargo publish --dry-run` and
+`cargo deny`, builds the binaries for all platforms and publishes a GitHub
+release with the archives (binary, README, licenses), Debian packages for the
+Linux targets, `SHA256SUMS`, build provenance attestations and generated
+release notes. Then it publishes the same commit on crates.io. A version
+already on crates.io is left as it is, so a failed run can be re-run.
+
+crates.io uses Trusted Publishing: the job gets a short-lived token from
+crates.io for this run, and no crates.io token is stored anywhere. One-time
+setup by the crate owner on crates.io: sprcmtrd → Settings → Trusted
+Publishing → GitHub, repository `smolkov/sprcmtrd`, workflow `release.yml`,
+environment `release`.
 
 Supply chain of a release:
 
@@ -1038,7 +1048,8 @@ Supply chain of a release:
   commit SHA, `cargo-deb` 3.8.0, GitLab images by digest.
 - Dependabot proposes dependency and action updates weekly, after a 7-day
   cooldown. `.github/workflows/deny.yml` runs `cargo deny` (advisories, bans,
-  sources; settings in `deny.toml`) on dependency changes and weekly.
+  sources; settings in `deny.toml`) on dependency changes, weekly and in every
+  release; an unmaintained, vulnerable or yanked crate fails it.
 
 Packaging settings live in `Cargo.toml`: the release profile (LTO, one codegen
 unit, stripped symbols), the crate metadata for crates.io (`include` keeps CI,
@@ -1046,8 +1057,9 @@ sandbox, notes and your own recordings in `tests/data` out of the package: it
 lists the sample recordings by name, so add a new sample there; check with
 `cargo package --list`), and
 `[package.metadata.deb]` for `cargo deb` (binary, README, licenses and the
-completion stubs from `packaging/completions/`). To publish on crates.io:
-`cargo publish --dry-run`, then `cargo publish` (needs a crates.io token).
+completion stubs from `packaging/completions/`). The release workflow
+publishes on crates.io; by hand (if the workflow can't): `cargo publish
+--dry-run --locked`, then `cargo publish --locked` with a crates.io token.
 
 ### GitLab
 
