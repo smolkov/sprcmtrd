@@ -1,7 +1,7 @@
 # Replace `chrono` with `jiff`
 
 - RFC: 0002
-- Status: accepted
+- Status: done
 - Spec: [Dependencies](../spec.md#dependencies),
   [Data model](../spec.md#data-model)
 
@@ -91,16 +91,17 @@ other crate pulls it in), so it leaves `Cargo.lock` completely.
 ## Implementation plan
 
 1. **Move to `jiff`**
-   - Status: done
+   - Status: done (24bb3b6)
    - Files: `Cargo.toml`, `Cargo.lock`, `src/comtrade/{cfg,mod,write,export}.rs`,
      `src/args.rs`, `src/command/{list,events,fault}.rs`,
      `src/format/summary.rs`, `src/tui/{picker.rs,widgets/time_axis.rs}`
    - Result: builds without `chrono`, output unchanged
    - Tests: all existing tests, the two new unit tests
 2. **Remove the advisory ignore**
-   - Status: todo
+   - Status: done
    - Files: `deny.toml`, `spec.md` (dependency table), `todo.md`,
-     `rfcs/readme.md`
+     `rfcs/readme.md`, the planned `tasks/comtrade-crate.md` and
+     `tasks/gui-tauri-leptos.md` (named `chrono`)
    - Result: `cargo deny check advisories` passes without an ignore
    - Tests: `cargo deny` locally and in CI (`deny.yml`)
 

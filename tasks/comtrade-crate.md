@@ -26,7 +26,7 @@ they are.
   types are re-exported in `mod.rs`.
 - The library's only `crate::` uses are `crate::error::{Error, Result}`
   (5 files) and `crate::comtrade::cff` (one test). Its dependencies are
-  `chrono`, `memmap2`, `serde` (`Serialize` for `--json`) and `thiserror`.
+  `jiff`, `memmap2`, `serde` (`Serialize` for `--json`) and `thiserror`.
 - `src/error.rs` holds the library's `Error` and `Result`. Only `comtrade`
   uses it. `lib.rs` re-exports `Error`, and `main.rs` maps
   `Error::is_file_error()` to exit code 3 or 4.
@@ -55,11 +55,11 @@ they are.
 | Paths in the binary | `lib.rs` re-exports the crate under the old names: `pub use sprcmtrd_comtrade as comtrade;` and `pub use sprcmtrd_comtrade::error;`. `crate::comtrade::…` and `crate::error` keep working, so `command/`, `tui/`, `analysis/` and `format/` don't change | Rewrite the 45 files to `sprcmtrd_comtrade::…`: a large diff with no functional change. It can follow later, file by file |
 | Inside the crate | `mod.rs` becomes `lib.rs`. `error.rs` becomes a module of the crate, so `crate::error::…` stays and only `crate::comtrade::cff` changes to `crate::cff`. The public API stays the same (`pub mod cfg` etc. plus the re-exports) | Flatten or rename modules while moving: that isn't needed and hides the move in the history |
 | Moving | `git mv`, one commit with only the moves and the manifests, so `git log --follow` and blame keep the history | Copy and delete |
-| Versions | `[workspace.package]` with one shared version (0.8.0), edition, `rust-version` 1.88, license, authors and repository; both packages inherit them. `[workspace.dependencies]` for the shared `chrono`, `serde` and `thiserror` | Independent versions per crate: only worth it once the library is published and its API changes on its own schedule |
+| Versions | `[workspace.package]` with one shared version (0.8.0), edition, `rust-version` 1.88, license, authors and repository; both packages inherit them. `[workspace.dependencies]` for the shared `jiff`, `serde` and `thiserror` | Independent versions per crate: only worth it once the library is published and its API changes on its own schedule |
 | `serde` | A plain dependency, as today (`Serialize` for `--json`) | An optional `serde` feature: the usual choice for a published library, but there is no user without it yet |
 | Default build | `default-members = [".", "crates/comtrade"]`, so `cargo build`, `test`, `clippy` and `+1.88 check` at the root cover both. Only `cargo fmt` needs `--all`, in CI and `agent.md` | `--workspace` in every command and CI job |
 | Sample files | Stay in `tests/data/`. The four library tests use `../../tests/data`, built from `CARGO_MANIFEST_DIR`. The crate's `include` doesn't ship them (`cargo publish` doesn't run the tests) | Copy samples into `crates/comtrade/tests/data`: duplicate files that get out of sync |
-| Layering test | `tests/layering.rs` keeps the rules for `src/`, without the `comtrade` row (Cargo enforces it now), and adds a check: the crate's `[dependencies]` are only `chrono`, `memmap2`, `serde` and `thiserror`. A new dependency such as `ratatui` or `tokio` then needs a deliberate change to the test | Rely on Cargo alone: the crate can't use the binary, but it could still gain a UI or async dependency unnoticed |
+| Layering test | `tests/layering.rs` keeps the rules for `src/`, without the `comtrade` row (Cargo enforces it now), and adds a check: the crate's `[dependencies]` are only `jiff`, `memmap2`, `serde` and `thiserror`. A new dependency such as `ratatui` or `tokio` then needs a deliberate change to the test | Rely on Cargo alone: the crate can't use the binary, but it could still gain a UI or async dependency unnoticed |
 | Publishing | Not published in this task. `cargo publish --dry-run -p sprcmtrd-comtrade` must pass. The binary depends on it as `{ path = "crates/comtrade", version = "0.8.0" }`, so a later crates.io release publishes the library first, then `sprcmtrd` (written in `agent.md` and `docs/src/development.md`) | `publish = false` on the library: simpler, but `sprcmtrd` then can't be published to crates.io at all |
 | Base branch | Start after `cli-refactoring` and `tui-list-scroll-position` are merged into `main`, and branch from `main`. Moving files while other branches change them causes merge conflicts | Branch from `tui-list-scroll-position` now: it works, but it ties this task to two unmerged branches |
 
