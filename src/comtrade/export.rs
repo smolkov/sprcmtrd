@@ -7,7 +7,6 @@
 use std::io::{self, Write};
 use std::ops::Range;
 
-use chrono::NaiveDateTime;
 use serde::Serialize;
 
 use super::{AnalogChannel, BinaryChannel, Comtrade, Side, round12 as round};
@@ -124,7 +123,7 @@ impl<'a> Export<'a> {
         if self.absolute {
             self.recording
                 .absolute_time(t)
-                .format("%Y-%m-%dT%H:%M:%S%.6f")
+                .strftime("%Y-%m-%dT%H:%M:%S%.6f")
                 .to_string()
         } else {
             round(t * 1e3).to_string()
@@ -200,8 +199,10 @@ struct JsonExport<'a> {
     station: &'a str,
     device: &'a str,
     revision: String,
-    start_time: NaiveDateTime,
-    trigger_time: NaiveDateTime,
+    #[serde(serialize_with = "super::time::serialize")]
+    start_time: super::DateTime,
+    #[serde(serialize_with = "super::time::serialize")]
+    trigger_time: super::DateTime,
     /// `primary` or `secondary`.
     side: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -2,9 +2,10 @@
 
 use std::fmt;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use jiff::civil::{Date, Time};
 use serde::Serialize;
 
+use super::time::DateTime;
 use crate::error::{Error, Result};
 
 /// COMTRADE standard revision.
@@ -174,9 +175,11 @@ pub struct Config {
     /// Sample rate segments (at least one).
     pub sample_rates: Vec<SampleRate>,
     /// Time of the first sample.
-    pub start_time: NaiveDateTime,
+    #[serde(serialize_with = "super::time::serialize")]
+    pub start_time: DateTime,
     /// Time of the trigger point.
-    pub trigger_time: NaiveDateTime,
+    #[serde(serialize_with = "super::time::serialize")]
+    pub trigger_time: DateTime,
     /// Encoding of the data file.
     pub data_format: DataFormat,
     /// Multiplier for timestamps in the data file.
@@ -234,9 +237,7 @@ impl Config {
 
     /// Seconds from the first sample to the trigger.
     pub fn trigger_offset(&self) -> f64 {
-        let d = self.trigger_time - self.start_time;
-        d.num_microseconds()
-            .map_or(d.num_seconds() as f64, |us| us as f64 * 1e-6)
+        super::time::seconds_between(self.start_time, self.trigger_time)
     }
 
     /// Size in bytes of one record in a binary data file, `None` for ASCII.
@@ -454,7 +455,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn datetime(&self, f: &[&str], revision: Revision) -> Result<NaiveDateTime> {
+    fn datetime(&self, f: &[&str], revision: Revision) -> Result<DateTime> {
         let date = field(f, 0);
         let time = field(f, 1);
         let parts: Vec<&str> = date.split('/').map(str::trim).collect();
@@ -480,10 +481,15 @@ impl<'a> Parser<'a> {
             y @ 70..=99 => 1900 + y,
             y => y,
         };
-        let date = NaiveDate::from_ymd_opt(year as i32, month, day)
-            .ok_or_else(|| self.err(format!("invalid date '{date}'")))?;
+        let invalid = || self.err(format!("invalid date '{date}'"));
+        let (year, month, day) = (
+            i16::try_from(year).map_err(|_| invalid())?,
+            i8::try_from(month).map_err(|_| invalid())?,
+            i8::try_from(day).map_err(|_| invalid())?,
+        );
+        let date = Date::new(year, month, day).map_err(|_| invalid())?;
         let time = parse_time(time).ok_or_else(|| self.err(format!("invalid time '{time}'")))?;
-        Ok(date.and_time(time))
+        Ok(date.to_datetime(time))
     }
 
     fn count(&self, s: &str, suffix: char) -> Result<usize> {
@@ -526,7 +532,7 @@ pub fn clean_text(s: &str) -> (String, bool) {
 }
 
 /// Parses `hh:mm:ss[.fffffffff]`.
-fn parse_time(s: &str) -> Option<NaiveTime> {
+fn parse_time(s: &str) -> Option<Time> {
     let mut it = s.split(':');
     let h: u32 = it.next()?.trim().parse().ok()?;
     let m: u32 = it.next()?.trim().parse().ok()?;
@@ -543,7 +549,13 @@ fn parse_time(s: &str) -> Option<NaiveTime> {
         let n: u32 = digits.parse().ok()?;
         n * 10u32.pow(9 - digits.len() as u32)
     };
-    NaiveTime::from_hms_nano_opt(h, m, s, nanos)
+    Time::new(
+        i8::try_from(h).ok()?,
+        i8::try_from(m).ok()?,
+        i8::try_from(s).ok()?,
+        i32::try_from(nanos).ok()?,
+    )
+    .ok()
 }
 
 #[cfg(test)]
@@ -576,7 +588,7 @@ BINARY
         assert_eq!(c.binary[0].id, "TRIP");
         assert_eq!(c.total_samples(), 20);
         assert_eq!(c.data_format, DataFormat::Binary);
-        assert_eq!(c.start_time.date(), NaiveDate::from_ymd_opt(2020, 2, 1).unwrap());
+        assert_eq!(c.start_time.date(), Date::new(2020, 2, 1).unwrap());
         assert!((c.trigger_offset() - 0.01).abs() < 1e-9);
         assert_eq!(c.record_size(), Some(8 + 2 * 2 + 2));
         assert!((c.duration().unwrap() - 0.019).abs() < 1e-9);
@@ -600,7 +612,7 @@ ASCII
         assert_eq!(c.revision, Revision::Rev1991);
         assert_eq!(c.analog[0].primary, 1.0);
         assert_eq!(c.binary[0].id, "TRIP");
-        assert_eq!(c.start_time.date(), NaiveDate::from_ymd_opt(1995, 2, 28).unwrap());
+        assert_eq!(c.start_time.date(), Date::new(1995, 2, 28).unwrap());
         assert_eq!(c.time_mult, 1.0);
     }
 
@@ -626,6 +638,40 @@ ASCII
     fn rejects_truncated_file() {
         let cfg: String = CFG_1999.lines().take(6).collect::<Vec<_>>().join("\n");
         assert!(matches!(Config::parse(&cfg), Err(Error::Cfg { line: 7, .. })));
+    }
+
+    #[test]
+    fn rejects_invalid_dates_and_times() {
+        // Years beyond four digits are outside the supported range too.
+        for (from, to, what) in [
+            (
+                "01/02/2020,10:00:00.000000",
+                "31/02/2020,10:00:00",
+                "invalid date '31/02/2020'",
+            ),
+            (
+                "01/02/2020,10:00:00.000000",
+                "13/13/2020,10:00:00",
+                "invalid date '13/13/2020'",
+            ),
+            (
+                "01/02/2020,10:00:00.000000",
+                "01/01/99999,10:00:00",
+                "invalid date '01/01/99999'",
+            ),
+            (
+                "01/02/2020,10:00:00.000000",
+                "01/02/2020,24:00:00",
+                "invalid time '24:00:00'",
+            ),
+        ] {
+            let cfg = CFG_1999.replacen(from, to, 1);
+            let e = Config::parse(&cfg).unwrap_err().to_string();
+            assert!(e.contains(what), "{e}");
+        }
+        // Nanoseconds are kept, further digits dropped.
+        let cfg = CFG_1999.replacen("10:00:00.000000", "10:00:00.1234567891", 1);
+        assert_eq!(Config::parse(&cfg).unwrap().start_time.subsec_nanosecond(), 123_456_789);
     }
 
     #[test]

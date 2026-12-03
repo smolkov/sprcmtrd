@@ -52,9 +52,7 @@ pub enum AlignError {
 
 /// Seconds from A's trigger to B's trigger in absolute time.
 pub fn trigger_difference(a: &Comtrade, b: &Comtrade) -> f64 {
-    let d = b.config.trigger_time - a.config.trigger_time;
-    d.num_microseconds()
-        .map_or(d.num_seconds() as f64, |us| us as f64 * 1e-6)
+    crate::comtrade::time::seconds_between(a.config.trigger_time, b.config.trigger_time)
 }
 
 /// Offset `d` (t_A = t_B + d) from the fault inceptions of the currents of A

@@ -9,6 +9,7 @@ pub mod check;
 pub mod dat;
 pub mod discover;
 pub mod export;
+pub mod time;
 pub mod write;
 
 use std::fs::File;
@@ -20,6 +21,7 @@ pub use crate::error::{Error, Result};
 pub use cfg::{AnalogInfo, BinaryInfo, Config, DataFormat, Revision, SampleRate, Side};
 pub use dat::{Bits, Samples};
 pub use discover::RecordingPath;
+pub use time::DateTime;
 
 /// Plot column with its lowest and highest point: `(column, min, max)`.
 type Bucket = (i64, (f64, f64), (f64, f64));
@@ -368,8 +370,7 @@ impl Comtrade {
         config.sample_rates = rates;
         if let Some(&t) = self.time.get(samples.start) {
             let since_start = t + self.config.trigger_offset();
-            config.start_time =
-                self.config.start_time + chrono::TimeDelta::nanoseconds((since_start * 1e9).round() as i64);
+            config.start_time = time::add_seconds(self.config.start_time, since_start);
         }
 
         let analog: Vec<AnalogChannel> = analog
@@ -455,8 +456,8 @@ impl Comtrade {
     }
 
     /// Date and time of `t` (s relative to the trigger), to the nearest ns.
-    pub fn absolute_time(&self, t: f64) -> chrono::NaiveDateTime {
-        self.config.trigger_time + chrono::TimeDelta::nanoseconds((t * 1e9).round() as i64)
+    pub fn absolute_time(&self, t: f64) -> DateTime {
+        time::add_seconds(self.config.trigger_time, t)
     }
 
     /// Time span `(first, last)` in seconds relative to the trigger.
@@ -603,11 +604,11 @@ mod tests {
         let trigger = c.config.trigger_time;
         assert_eq!(c.absolute_time(0.0), trigger);
         // To the nearest ns, also before the trigger.
+        assert_eq!(c.absolute_time(0.0125), time::add_seconds(trigger, 0.0125));
         assert_eq!(
-            c.absolute_time(0.0125),
-            trigger + chrono::TimeDelta::microseconds(12_500)
+            c.absolute_time(-1.4e-9),
+            trigger.saturating_sub(jiff::SignedDuration::from_nanos(1))
         );
-        assert_eq!(c.absolute_time(-1.4e-9), trigger - chrono::TimeDelta::nanoseconds(1));
         assert_eq!(Side::Primary.name(), "primary");
         assert_eq!(Side::Secondary.name(), "secondary");
     }
@@ -660,10 +661,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(
-            s.config.start_time,
-            c.config.start_time + chrono::TimeDelta::milliseconds(1)
-        );
+        assert_eq!(s.config.start_time, time::add_seconds(c.config.start_time, 0.001));
         let s = c.slice(2..10, &[], &[0]);
         assert_eq!(ms(&s), [1.0, 3.0]);
         assert_eq!(

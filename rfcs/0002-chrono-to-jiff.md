@@ -62,6 +62,11 @@ output.
   the error text stays.
 - `.cfg` dates: the parser is our own; only the final `Date::new` /
   `Time::new` change. An invalid date (31/02) is still `invalid date '…'`.
+  **(changed)** A year beyond four digits (`01/01/99999`) was read by
+  `chrono` (shown as `+99999-01-01`) and is now `invalid date '…'`, as
+  `jiff` covers years −9999 to 9999; COMTRADE years have four digits.
+- The helpers live in `comtrade::time` (`DateTime`, `add_seconds`,
+  `seconds_between`, `iso`, `serialize`).
 
 ## Dependencies
 
@@ -75,13 +80,18 @@ other crate pulls it in), so it leaves `Cargo.lock` completely.
   `list --since/--until`, `export --absolute`, writing `.cfg` dates in
   `convert` / `cut`, and the JSON times.
 - New: a unit test for the JSON helper (`.500`, `.012500`, `.000000001`, no
-  fraction) and one for saturation at the end of the range.
+  fraction), one for saturation at the end of the range, one for invalid
+  `.cfg` dates and times.
+- Compared with the 1.0 binary: `info`, `events`, `fault` (text and JSON) and
+  `export` (CSV and JSON, relative and absolute) on every file in
+  `tests/data`, `list` with `--since` / `--until` and their errors, and the
+  files `cut` and `convert` write: identical.
 - `cargo deny check advisories` without the ignore; `cargo +1.88 check`.
 
 ## Implementation plan
 
 1. **Move to `jiff`**
-   - Status: todo
+   - Status: done
    - Files: `Cargo.toml`, `Cargo.lock`, `src/comtrade/{cfg,mod,write,export}.rs`,
      `src/args.rs`, `src/command/{list,events,fault}.rs`,
      `src/format/summary.rs`, `src/tui/{picker.rs,widgets/time_axis.rs}`

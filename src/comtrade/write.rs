@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use chrono::{Datelike, NaiveDateTime, Timelike};
+use super::DateTime;
 
 use super::cfg::{AnalogInfo, Config, DataFormat, Revision};
 use super::{Comtrade, Samples};
@@ -352,18 +352,18 @@ fn num(v: f64) -> String {
 
 /// `date,time` field pair: `mm/dd/yy` for 1991, `dd/mm/yyyy` later. 2013
 /// allows nanoseconds, which are written only when they are needed.
-fn datetime(t: NaiveDateTime, rev: Revision) -> String {
+fn datetime(t: DateTime, rev: Revision) -> String {
     let date = match rev {
-        Revision::Rev1991 => t.format("%m/%d/%y"),
-        _ => t.format("%d/%m/%Y"),
+        Revision::Rev1991 => t.strftime("%m/%d/%y"),
+        _ => t.strftime("%d/%m/%Y"),
     };
-    let ns = t.nanosecond() % 1_000_000_000;
-    let fraction = if rev == Revision::Rev2013 && !ns.is_multiple_of(1000) {
+    let ns = t.subsec_nanosecond();
+    let fraction = if rev == Revision::Rev2013 && ns % 1000 != 0 {
         format!("{ns:09}")
     } else {
         format!("{:06}", ns / 1000)
     };
-    format!("{date},{}.{fraction}", t.format("%H:%M:%S"))
+    format!("{date},{}.{fraction}", t.strftime("%H:%M:%S"))
 }
 
 #[cfg(test)]

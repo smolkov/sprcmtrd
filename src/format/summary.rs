@@ -34,12 +34,12 @@ pub fn summary(file: &str, c: &Config) -> Vec<(&'static str, String)> {
         ("Device", c.device_id.clone()),
         ("Revision", c.revision.to_string()),
         ("Format", c.data_format.to_string()),
-        ("Start", c.start_time.format("%Y-%m-%d %H:%M:%S%.6f").to_string()),
+        ("Start", c.start_time.strftime("%Y-%m-%d %H:%M:%S%.6f").to_string()),
         (
             "Trigger",
             format!(
                 "{} ({}{})",
-                c.trigger_time.format("%Y-%m-%d %H:%M:%S%.6f"),
+                c.trigger_time.strftime("%Y-%m-%d %H:%M:%S%.6f"),
                 if offset >= 0.0 { "+" } else { "" },
                 time(offset, span)
             ),

@@ -207,7 +207,7 @@ impl FaultArgs {
             .unwrap_or_default();
 
         let file = c.name();
-        let absolute = |t: f64| c.absolute_time(t).format("%Y-%m-%d %H:%M:%S%.6f").to_string();
+        let absolute = |t: f64| c.absolute_time(t).strftime("%Y-%m-%d %H:%M:%S%.6f").to_string();
         let side_name = side.name();
 
         if self.json {
