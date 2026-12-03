@@ -462,7 +462,7 @@ sines.
 
 ```
 File    tests/data/fault_2013.cfg
-Window  20.50 ms .. 40.00 ms (1 cycle, 40 samples, 50 Hz)
+Window  20.50 ms .. 40.00 ms (1 cycle, 40 samples, 50.000 Hz measured from VA)
 Orders  up to 7
 Values  primary; DC and harmonics in % of the fundamental
 
@@ -481,6 +481,10 @@ THD 2–7      0.0 %   3.4 %   0.0 %
 - The spectrum of the window of `--cycles` cycles (default 1) ending at `--at`
   ms after the trigger, like `phasors`: the fundamental (RMS), DC and each
   harmonic in % of the fundamental, and the THD over the orders shown.
+- The window is fitted to the frequency measured at `--at` on the strongest
+  voltage (else current), as in the TUI harmonics view: at 55 Hz a fixed 50 Hz
+  window shows the fundamental as a false 2nd harmonic of several %.
+  `--frequency` gives a fixed window of whole cycles of that frequency.
 - Orders up to `--max-order` (default 50), at most below half the sample rate.
   `--angles` adds the harmonic angles, `--json` full values.
 

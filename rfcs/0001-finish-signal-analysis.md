@@ -86,7 +86,7 @@ within ½ f₀ of the nominal frequency".
 ### `harmonics`: fitted window
 
 - The window is `--cycles` periods of the frequency measured at `--at`:
-  `Track::period_at` (as the TUI, from the strongest voltage, else current).
+  `Track::frequency_at` (as the TUI, from the strongest voltage, else current).
   Without a track, the nominal frequency.
 - Off nominal the window is not a whole number of samples. It is weighted as
   `harmonics::sliding` does: whole samples count fully, the oldest by the part
@@ -145,7 +145,7 @@ within ½ f₀ of the nominal frequency".
    - Result: automatic source, `Source` header, CSV/JSON fields
    - Tests: CLI tests above
 3. **`harmonics` with a fitted window**
-   - Status: todo
+   - Status: done
    - Files: `src/analysis/harmonics.rs`, `src/command/harmonics.rs`,
      `spec.md`, `readme.md`, `tests/cli.rs`
    - Result: no false harmonics off nominal

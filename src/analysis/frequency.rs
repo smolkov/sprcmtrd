@@ -168,11 +168,16 @@ impl Track {
     /// zero crossings, or the nominal one where no period can be measured or it
     /// is far off the nominal frequency.
     pub fn period_at(&self, t: f64) -> f64 {
+        self.frequency_at(t).map_or(1.0 / self.nominal, |f| 1.0 / f)
+    }
+
+    /// Frequency of the last period before time `t`, `None` where no period
+    /// can be measured or it is far off the nominal frequency.
+    pub fn frequency_at(&self, t: f64) -> Option<f64> {
         let highest = self.nominal * 1.5;
         from_crossings(&self.crossings, t, 1, self.nominal)
             .map(|m| m.frequency)
             .filter(|&f| f <= highest)
-            .map_or(1.0 / self.nominal, |f| 1.0 / f)
     }
 }
 

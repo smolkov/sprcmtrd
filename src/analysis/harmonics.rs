@@ -108,6 +108,100 @@ pub fn spectrum(
     })
 }
 
+/// The samples of a window of a given length in s that ends at a sample:
+/// whole sample slots, and the part `fraction` of the oldest one when the
+/// length isn't a whole number of samples.
+struct Slots {
+    /// First sample (0-based).
+    start: usize,
+    /// Number of slots, with the fraction.
+    n: f64,
+    /// Part of the oldest slot inside the window (1 when it is whole).
+    fraction: f64,
+    /// Values on the side asked for, from `start` on.
+    values: Vec<f64>,
+}
+
+impl Slots {
+    /// The window of `length` s ending at sample `end`. Err without 4 slots,
+    /// before the first sample, or with a missing value.
+    fn new(ch: &AnalogChannel, time: &[f64], end: usize, length: f64, side: Side) -> Result<Self, PhasorError> {
+        let (start, n) = slot_range(time, end, length).ok_or(PhasorError::BeforeStart)?;
+        let values = (start..=end)
+            .map(|k| ch.value_on(k, side).ok_or(PhasorError::Missing(k + 1)))
+            .collect::<Result<_, _>>()?;
+        let part = n - n.floor();
+        Ok(Self {
+            start,
+            n,
+            fraction: if part > 1e-9 { part } else { 1.0 },
+            values,
+        })
+    }
+
+    fn weight(&self, k: usize) -> f64 {
+        if k == 0 { self.fraction } else { 1.0 }
+    }
+
+    /// Phasor (peak value) at `frequency` Hz.
+    fn dft(&self, time: &[f64], frequency: f64) -> Complex {
+        let omega = TAU * frequency;
+        let mut sum = Complex::default();
+        for (k, (v, &t)) in self.values.iter().zip(&time[self.start..]).enumerate() {
+            sum = sum + Complex::from_polar(v * self.weight(k), -omega * t);
+        }
+        sum.scale(2.0 / self.n)
+    }
+
+    /// Weighted mean.
+    fn mean(&self) -> f64 {
+        let sum: f64 = self.values.iter().enumerate().map(|(k, v)| v * self.weight(k)).sum();
+        sum / self.n
+    }
+}
+
+/// Spectrum of `ch` over exactly `cycles` cycles of `frequency` ending at
+/// sample `end`, up to `max_order`, with values on `side`: for a measured
+/// frequency off nominal, where a cycle isn't a whole number of samples.
+/// The samples inside count fully, the oldest one by the part of its slot
+/// inside the window (as [`sliding`]). Equal to [`spectrum`] when the
+/// window is a whole number of samples.
+pub fn spectrum_fitted(
+    ch: &AnalogChannel,
+    time: &[f64],
+    end: usize,
+    (frequency, cycles): (f64, f64),
+    max_order: usize,
+    side: Side,
+) -> Result<Spectrum, PhasorError> {
+    let slots = Slots::new(ch, time, end, cycles / frequency, side)?;
+    Ok(Spectrum {
+        dc: slots.mean(),
+        fundamental: slots.dft(time, frequency),
+        harmonics: (2..=max_order).map(|h| slots.dft(time, frequency * h as f64)).collect(),
+    })
+}
+
+/// First sample of the window of `cycles` cycles of `frequency` ending at
+/// `end` (the oldest one may count only in part), and its number of
+/// samples with the fraction; `None` without 4 samples or before the first.
+pub fn fitted_start(time: &[f64], end: usize, (frequency, cycles): (f64, f64)) -> Option<(usize, f64)> {
+    (frequency > 0.0).then_some(())?;
+    slot_range(time, end, cycles / frequency)
+}
+
+/// First sample and number of sample slots (with the fraction) of the
+/// window of `length` s ending at `end`, from the sample spacing there.
+fn slot_range(time: &[f64], end: usize, length: f64) -> Option<(usize, f64)> {
+    let dt = time.get(end)? - time.get(end.checked_sub(1)?)?;
+    let n = if dt > 0.0 && length > 0.0 { length / dt } else { 0.0 };
+    // A whole number of samples, but for the float residue of the division.
+    let n = if (n - n.round()).abs() < 1e-6 { n.round() } else { n };
+    let part = n - n.floor();
+    let count = n.floor() as usize + usize::from(part > 1e-9);
+    (n >= 4.0 && count <= end + 1).then(|| (end + 1 - count, n))
+}
+
 /// RMS of the `orders` (1 = fundamental) of `ch` at each of the samples
 /// `points`, over the window of `seconds(i)` ending there, from a DFT at
 /// `order / seconds(i)`: with `seconds` one cycle of the measured frequency,
@@ -126,46 +220,17 @@ pub fn sliding(
     orders: &[usize],
     side: Side,
 ) -> Vec<Vec<Option<f64>>> {
-    let factor = ch.info.side_factor(side);
     points
         .iter()
         .map(|&end| {
-            let none = vec![None; orders.len()];
-            if end == 0 || end >= time.len() {
-                return none;
-            }
             let length = seconds(end);
-            let dt = time[end] - time[end - 1];
-            if dt <= 0.0 || length <= 0.0 {
-                return none;
+            match Slots::new(ch, time, end, length, side) {
+                Ok(slots) => orders
+                    .iter()
+                    .map(|&h| Some(slots.dft(time, h as f64 / length).abs() * FRAC_1_SQRT_2))
+                    .collect(),
+                Err(_) => vec![None; orders.len()],
             }
-            // The window holds `n` sample slots: whole ones and the part
-            // `fraction` of the oldest.
-            let n = length / dt;
-            let whole = n.floor();
-            let fraction = n - whole;
-            let count = whole as usize + usize::from(fraction > 1e-9);
-            if n < 4.0 || count > end + 1 {
-                return none;
-            }
-            let start = end + 1 - count;
-            let values: Option<Vec<f64>> = (start..=end).map(|k| ch.value(k).map(|v| v * factor)).collect();
-            let Some(values) = values else {
-                return none;
-            };
-            let weight = |k: usize| if k == 0 && fraction > 1e-9 { fraction } else { 1.0 };
-            let frequency = 1.0 / length;
-            orders
-                .iter()
-                .map(|&h| {
-                    let omega = TAU * frequency * h as f64;
-                    let mut sum = Complex::default();
-                    for (k, (v, &t)) in values.iter().zip(&time[start..=end]).enumerate() {
-                        sum = sum + Complex::from_polar(v * weight(k), -omega * t);
-                    }
-                    Some(sum.scale(2.0 / n).abs() * FRAC_1_SQRT_2)
-                })
-                .collect()
         })
         .collect()
 }
@@ -266,6 +331,55 @@ mod tests {
         let c = off_nominal(55.0);
         let v = sliding(c.analog(0).unwrap(), c.time(), &[200], |_| 0.02, &[2], Side::Primary);
         assert!(v[0][0].unwrap() > 5.0, "{v:?}");
+    }
+
+    #[test]
+    fn fitted_spectrum_off_nominal() {
+        let c = off_nominal(55.0);
+        let ch = c.analog(0).unwrap();
+        // One cycle at 55 Hz is 72.7 samples; and three cycles.
+        for (end, cycles) in [(200, 1.0), (299, 3.0)] {
+            let s = spectrum_fitted(ch, c.time(), end, (55.0, cycles), 9, Side::Primary).unwrap();
+            assert!(s.percent(2).unwrap() < 0.1, "{s:?}");
+            assert!(close(s.percent(3).unwrap(), 20.0, 0.05), "{s:?}");
+            assert!(close(s.percent(5).unwrap(), 5.0, 0.05), "{s:?}");
+            assert!(close(s.angle(5).unwrap(), 40.0, 0.5), "{s:?}");
+            assert!(s.dc_percent().unwrap() < 0.05, "{s:?}");
+        }
+        // A fixed 50 Hz window shows the fundamental as a false 2nd.
+        let w = Window::ending_at(&c, 0.05, 1.0, 50.0).unwrap();
+        assert!(
+            spectrum(ch, c.time(), &w, 9, Side::Primary)
+                .unwrap()
+                .percent(2)
+                .unwrap()
+                > 10.0
+        );
+        // Missing value, too early.
+        assert_eq!(
+            spectrum_fitted(ch, c.time(), 320, (55.0, 1.0), 9, Side::Primary),
+            Err(PhasorError::Missing(301))
+        );
+        assert_eq!(
+            spectrum_fitted(ch, c.time(), 50, (55.0, 1.0), 9, Side::Primary),
+            Err(PhasorError::BeforeStart)
+        );
+        assert_eq!(fitted_start(c.time(), 200, (55.0, 1.0)).unwrap().0, 128);
+    }
+
+    #[test]
+    fn fitted_spectrum_equals_whole_cycles() {
+        let c = recording();
+        let ch = c.analog(0).unwrap();
+        let w = Window::ending_at(&c, 0.060, 1.0, 50.0).unwrap();
+        let a = spectrum(ch, c.time(), &w, 19, Side::Primary).unwrap();
+        let b = spectrum_fitted(ch, c.time(), w.end, (50.0, 1.0), 19, Side::Primary).unwrap();
+        assert!(close(a.dc, b.dc, 1e-9));
+        for h in 1..=19 {
+            let (p, q) = (a.phasor(h).unwrap(), b.phasor(h).unwrap());
+            assert!((p - q).abs() < 1e-9, "{h}: {p:?} {q:?}");
+        }
+        assert_eq!(fitted_start(c.time(), w.end, (50.0, 1.0)), Some((w.start(), 40.0)));
     }
 
     #[test]

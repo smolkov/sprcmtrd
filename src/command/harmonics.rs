@@ -5,6 +5,7 @@ use anyhow::bail;
 use serde::Serialize;
 
 use super::{select_channels, window_at};
+use crate::analysis::frequency::Track;
 use crate::analysis::harmonics::{self, Spectrum};
 use crate::args::HarmonicsArgs;
 use crate::comtrade::{AnalogChannel, Comtrade, round12};
@@ -44,11 +45,16 @@ struct Json {
     file: String,
     side: &'static str,
     frequency: f64,
-    /// Window start in s relative to the trigger.
+    /// Channel the frequency was measured on; `null` for the nominal or
+    /// `--frequency`.
+    frequency_source: Option<String>,
+    /// Window start (first sample, which may count only in part) in s
+    /// relative to the trigger.
     from_s: f64,
     /// Window end in s relative to the trigger.
     at_s: f64,
-    samples: usize,
+    /// Samples in the window, with the part of the oldest one.
+    samples: serde_json::Value,
     max_order: usize,
     channels: Vec<JsonChannel>,
 }
@@ -68,13 +74,24 @@ impl HarmonicsArgs {
         if analog.is_empty() {
             bail!("the recording has no analog channels");
         }
-        let frequency = self.frequency.unwrap_or(c.config.line_frequency);
-        if frequency <= 0.0 {
+        let nominal = self.frequency.unwrap_or(c.config.line_frequency);
+        if nominal <= 0.0 {
             bail!("the recording has no line frequency; give it with --frequency");
         }
+        // Without --frequency the window is fitted to the frequency measured
+        // at its end, as in the TUI: off nominal a fixed window shows the
+        // fundamental as false harmonics.
+        let measured = if self.frequency.is_some() {
+            None
+        } else {
+            measure(&c, self.at, nominal)
+        };
+        let frequency = measured.as_ref().map_or(nominal, |m| m.0);
         let window = window_at(&c, self.at, self.cycles, frequency)?;
         let limit = harmonics::max_order(c.time(), &window);
         let max_order = (self.max_order as usize).min(limit);
+        let (first, samples) = harmonics::fitted_start(c.time(), window.end, (frequency, self.cycles))
+            .unwrap_or((window.start(), window.samples as f64));
 
         let channels: Vec<&AnalogChannel> = analog
             .iter()
@@ -82,9 +99,10 @@ impl HarmonicsArgs {
             .collect();
         let spectra: Vec<_> = channels
             .iter()
-            .map(|ch| harmonics::spectrum(ch, c.time(), &window, max_order, side))
+            .map(|ch| harmonics::spectrum_fitted(ch, c.time(), window.end, (frequency, self.cycles), max_order, side))
             .collect();
-        let (t0, t1) = (c.time()[window.start()], c.time()[window.end]);
+        let (t0, t1) = (c.time()[first], c.time()[window.end]);
+        let source = measured.map(|m| m.1);
         let name = c.name();
         let side_name = side.name();
 
@@ -92,10 +110,15 @@ impl HarmonicsArgs {
             let out = Json {
                 file: name,
                 side: side_name,
-                frequency,
+                frequency: round12(frequency),
+                frequency_source: source.clone(),
                 from_s: round12(t0),
                 at_s: round12(t1),
-                samples: window.samples,
+                samples: if samples.fract() == 0.0 {
+                    serde_json::Value::from(samples as u64)
+                } else {
+                    serde_json::Value::from(round12(samples))
+                },
                 max_order,
                 channels: channels
                     .iter()
@@ -126,8 +149,16 @@ impl HarmonicsArgs {
                     time(t1, span),
                     self.cycles,
                     if self.cycles == 1.0 { "cycle" } else { "cycles" },
-                    window.samples,
-                    rate(frequency)
+                    if samples.fract() == 0.0 {
+                        format!("{samples}")
+                    } else {
+                        format!("{samples:.1}")
+                    },
+                    match (&source, self.frequency) {
+                        (Some(id), _) => format!("{frequency:.3} Hz measured from {id}"),
+                        (None, Some(_)) => rate(frequency),
+                        (None, None) => format!("{}, nominal (nothing to measure)", rate(frequency)),
+                    }
                 ),
             ),
             ("Orders", orders),
@@ -146,6 +177,18 @@ impl HarmonicsArgs {
         outln!()?;
         Ok(())
     }
+}
+
+/// The frequency at the sample nearest `at_ms` and the id of the channel it
+/// is measured on: the last period of the strongest voltage (else current)
+/// with zero crossings, as the TUI fits its windows ([`Track`]). `None`
+/// without such a channel or a period there.
+fn measure(c: &Comtrade, at_ms: f64, nominal: f64) -> Option<(f64, String)> {
+    let all: Vec<&AnalogChannel> = c.analog_channels().collect();
+    let track = Track::new(&all, c.time(), nominal)?;
+    let end = c.index_at(at_ms / 1e3)?;
+    let f = track.frequency_at(c.time()[end])?;
+    Some((round12(f), all[track.reference].info.id.clone()))
 }
 
 /// Rows: fundamental (RMS), DC, each order, THD; a column per channel (and

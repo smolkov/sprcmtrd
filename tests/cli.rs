@@ -1408,6 +1408,60 @@ fn harmonics_of_the_fault_current() {
 }
 
 #[test]
+fn harmonics_fit_the_window_off_nominal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_off_nominal(dir.path(), 55.0, 0.0);
+    // The window follows the frequency measured on the strongest voltage:
+    // no false harmonics.
+    cmd()
+        .arg("harmonics")
+        .arg(&path)
+        .args(["--at", "300", "--channels", "IA,VA", "--max-order", "3"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "(1 cycle, 72.7 samples, 55.000 Hz measured from VA)",
+        ))
+        .stdout(predicate::str::is_match(r"\n2 +0\.0 % +0\.0 %\n").unwrap());
+    // --frequency keeps the window fixed: the fundamental leaks.
+    cmd()
+        .arg("harmonics")
+        .arg(&path)
+        .args([
+            "--at",
+            "300",
+            "--channels",
+            "IA",
+            "--max-order",
+            "3",
+            "--frequency",
+            "50",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("(1 cycle, 80 samples, 50 Hz)"))
+        .stdout(predicate::str::is_match(r"\n2 +8\.2 %\n").unwrap());
+
+    let json = |extra: &[&str]| -> serde_json::Value {
+        let out = cmd()
+            .arg("harmonics")
+            .arg(&path)
+            .args(["--at", "300", "--channels", "IA", "--max-order", "3", "--json"])
+            .args(extra)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let v = json(&[]);
+    assert_eq!(v["frequency_source"], "VA");
+    assert!((v["frequency"].as_f64().unwrap() - 55.0).abs() < 0.001, "{v}");
+    assert!((v["samples"].as_f64().unwrap() - 72.73).abs() < 0.01, "{v}");
+    let v = json(&["--frequency", "50"]);
+    assert_eq!(v["frequency_source"], serde_json::Value::Null);
+    assert_eq!(v["samples"], 80);
+}
+
+#[test]
 fn impedance_of_the_fault_loops() {
     // Load before the fault: every loop sees 63.5 kV / 318.2 A.
     cmd()

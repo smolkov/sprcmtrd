@@ -574,25 +574,40 @@ Harmonic spectrum and total harmonic distortion per channel at one moment.
 - Arguments: `<FILE>`, `--at <ms>` (window end relative to the trigger,
   default 0), `--cycles <N>` (window length, default 1), `--channels <LIST>`
   (analog; naming a binary channel is an error), `--max-order <N>` (default
-  50, at least 2), `--frequency <Hz>`, `--angles`, `--json`; global
-  `--secondary`.
-- Method: DFT at each order of the fundamental over the same window as
-  `phasors` (`analysis::phasor::dft`); exact over whole cycles. The highest
-  order is limited to below half the sample rate (40 samples per cycle → 19th);
-  the output says so when `--max-order` is above it.
+  50, at least 2), `--frequency <Hz>` (a fixed window at it, see below),
+  `--angles`, `--json`; global `--secondary`.
+- Frequency: the window is `--cycles` cycles of the frequency measured at the
+  window end: the last period between zero crossings of the strongest voltage
+  with crossings, else current (`frequency::Track::frequency_at`, as the TUI
+  harmonics view), else the line frequency. Off nominal a fixed window shows
+  the fundamental as false harmonics (55 Hz with a 50 Hz window: 8 % "2nd").
+  `--frequency` gives a fixed window of whole cycles of that frequency, no
+  measurement (the behaviour until 1.0).
+- Method: DFT at each order of the fundamental over that window; exact over
+  whole cycles. Off nominal a cycle isn't a whole number of samples (55 Hz at
+  4 kHz: 72.7): the samples inside count fully, the oldest by the part of its
+  slot inside the window (`analysis::harmonics::spectrum_fitted`, the same
+  weighting as `sliding`). The highest order is limited to below half the
+  sample rate (40 samples per cycle → 19th); the output says so when
+  `--max-order` is above it.
 - Values: the fundamental as RMS; DC (mean over the window) and each harmonic
   in % of the fundamental peak; THD = RMS of the harmonics 2…max / fundamental,
   labelled with the orders it covers (`THD 2–19`). Angles (with `--angles`)
   relative to the channel's fundamental shifted by the order, φₕ − h·φ₁, so they
   describe the waveform's shape wherever the window starts; `-` for a harmonic
   below 0.05 %.
-- Text: header lines (window, orders, side) and a table with a row per value
+- Text: header lines (window with the samples, one decimal when not whole,
+  and `55.000 Hz measured from VA`, `50 Hz` for `--frequency`, or
+  `50 Hz, nominal (nothing to measure)`; orders; side) and a table with a row per value
   (fundamental, DC, 2 … max, THD) and a column per channel (unit in the
   header). A channel with a missing value in the window shows `-` and a note.
-- JSON: `file`, `side`, `frequency`, `from_s`, `at_s`, `samples`, `max_order`,
+- JSON: `file`, `side`, `frequency` (the one used), `frequency_source`
+  (channel id or `null`), `from_s` (first sample, which may count in part),
+  `at_s`, `samples` (with decimals when not whole), `max_order`,
   `channels[]` with `fundamental`, `dc`, `thd`, `harmonics[]` (`order`,
   `magnitude` RMS, `percent`, `angle`) or `error`.
-- Library: `analysis::harmonics` (`spectrum`, `max_order`, `Spectrum`).
+- Library: `analysis::harmonics` (`spectrum`, `spectrum_fitted`,
+  `fitted_start`, `max_order`, `Spectrum`).
 
 ### `frequency` command
 

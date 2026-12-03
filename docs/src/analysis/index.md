@@ -121,7 +121,13 @@ are best measured over 5 or more cycles.
 ## Harmonics
 
 `harmonics` runs the DFT at each multiple of the fundamental over the same
-window; over whole cycles this is exact for harmonics. Orders above half the
+window; over whole cycles this is exact for harmonics. The window is fitted to
+the frequency measured at its end (the last period between zero crossings of
+the strongest voltage, as in the TUI): with a fixed 50 Hz window a 55 Hz
+signal is not a whole number of cycles, and the fundamental leaks into all
+orders (about 8 % "2nd"). A cycle at 55 Hz is not a whole number of samples
+either; the oldest sample then counts by the part of its slot inside the
+window. `--frequency` keeps a fixed window. Orders above half the
 sample rate cannot be represented by the samples, so the highest order is
 limited (to the 19th at 40 samples per cycle).
 

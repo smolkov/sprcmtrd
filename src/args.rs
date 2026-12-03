@@ -268,9 +268,11 @@ pub enum Command {
 
     /// Harmonic spectrum and THD per channel at one moment.
     ///
-    /// A DFT over whole cycles ending at --at, like phasors. Harmonics and DC
-    /// in % of the fundamental; orders up to --max-order, at most below half
-    /// the sample rate.
+    /// A DFT over whole cycles ending at --at, like phasors, fitted to the
+    /// frequency measured there (strongest voltage, else current), so off
+    /// nominal the fundamental shows no false harmonics. Harmonics and DC in %
+    /// of the fundamental; orders up to --max-order, at most below half the
+    /// sample rate.
     ///
     /// Examples:
     ///   sprcmtrd harmonics fault.cfg --at 40 --channels IA,IB,IC
@@ -902,7 +904,8 @@ pub struct HarmonicsArgs {
     /// Highest harmonic order (limited to below half the sample rate).
     #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(2..))]
     pub max_order: u32,
-    /// Fundamental frequency in Hz. Default: the line frequency of the recording.
+    /// Fundamental frequency in Hz: a fixed window of whole cycles of it.
+    /// Default: the frequency measured at --at, else the line frequency.
     #[arg(long)]
     pub frequency: Option<f64>,
     /// Also show the angle of each harmonic (relative to the fundamental).
