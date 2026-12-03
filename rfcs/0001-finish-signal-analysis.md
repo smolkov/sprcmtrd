@@ -1,7 +1,7 @@
 # Finish the signal analysis ideas
 
 - RFC: 0001
-- Status: accepted
+- Status: done
 - Spec: [`frequency`](../spec.md#frequency-command),
   [`trend`](../spec.md#trend-command),
   [`harmonics`](../spec.md#harmonics-command),
@@ -126,31 +126,31 @@ left out below an inner size of 60 × 16 instead of below a terminal of
 ## Implementation plan
 
 1. **Phasor frequency without wrap**
-   - Status: done
+   - Status: done (92e28a4)
    - Files: `src/analysis/frequency.rs`, `spec.md`
    - Result: `frequency --method phasor --cycles 10` and `trend --cycles 10`
      right at 55 Hz
    - Tests: unit tests above
 2. **`frequency` from the positive sequence**
-   - Status: done
+   - Status: done (22df7ee)
    - Files: `src/command/frequency.rs`, `src/args.rs`, `spec.md`,
      `readme.md`, `tests/cli.rs`
    - Result: automatic source, `Source` header, CSV/JSON fields
    - Tests: CLI tests above
 3. **`harmonics` with a fitted window**
-   - Status: done
+   - Status: done (ebaa3f4)
    - Files: `src/analysis/harmonics.rs`, `src/command/harmonics.rs`,
      `spec.md`, `readme.md`, `tests/cli.rs`
    - Result: no false harmonics off nominal
    - Tests: unit and CLI tests above
 4. **TUI phasor overlay**
-   - Status: done
+   - Status: done (9e49fed)
    - Files: `src/tui/widgets/phasors.rs`, `src/tui/app.rs`,
      `src/tui/keys.rs`, `spec.md`
    - Result: `P` shows phasors, sequences and harmonics at the cursor
    - Tests: TUI tests above
 5. **Close the block**
-   - Status: todo
+   - Status: done
    - Files: `todo.md`, `rfcs/readme.md`
    - Result: all items checked, RFC `done`
 
