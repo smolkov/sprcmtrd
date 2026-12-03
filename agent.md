@@ -159,24 +159,35 @@ host's podman uses `vfs` storage on a nearly full disk.
 
 ## Releases
 
-1. Bump `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`,
-   run all checks, commit as `Release X.Y.Z`.
-2. Push `main` to both remotes, then an annotated tag to both:
-   `git tag -a vX.Y.Z -m "sprcmtrd X.Y.Z" && git push origin vX.Y.Z && git push gitlab vX.Y.Z`.
-3. GitHub (`.github/workflows/release.yml`) builds Linux x86_64/aarch64, macOS
-   x86_64/aarch64 and Windows MSVC (archives with binary, README, licenses),
-   Debian packages for both Linux targets (`cargo deb`), and publishes a release
-   with `SHA256SUMS`. GitLab (`.gitlab-ci.yml`, `ci/*.sh`) builds Linux
-   x86_64/aarch64 (with `.deb`) and Windows MinGW on Linux runners and creates a
-   release from the package registry.
+1. On a branch `release-X.Y.Z`: bump `version` in `Cargo.toml` and run
+   `cargo check` to update `Cargo.lock`; update the version in the `.deb`
+   names of the README and `docs/src/installation.md` and in
+   `docs/src/introduction.md`; run all checks and commit as `Release X.Y.Z`;
+   push the branch and open a pull request. The user merges it (direct pushes to `main` are not used).
+2. After the merge, an annotated tag on `main`, pushed to both remotes, and
+   `main` to GitLab:
+   `git tag -a vX.Y.Z -m "sprcmtrd X.Y.Z" && git push origin vX.Y.Z && git push gitlab main vX.Y.Z`.
+   Usually the user does this.
+3. GitHub (`.github/workflows/release.yml`) checks the tag (matches
+   `Cargo.toml`, on `main`), tests, `cargo publish --dry-run`, `cargo deny`;
+   builds Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows MSVC
+   (archives with binary, README, licenses), Debian packages for both Linux
+   targets (`cargo deb`); after the approval of the environment `release` it
+   publishes a release with `SHA256SUMS`, then the crate on crates.io
+   (Trusted Publishing, no token; skipped when the version is there already).
+   GitLab (`.gitlab-ci.yml`, `ci/*.sh`) builds Linux x86_64/aarch64 (with
+   `.deb`) and Windows MinGW on Linux runners and creates a release from the
+   package registry.
 4. Verify: download an archive, `sha256sum --check --ignore-missing SHA256SUMS`,
    run `--version`; install the `.deb` in a clean container
    (`podman run --rm -v ./dist:/deb:ro debian:trixie-slim …`).
 
 Packaging settings are in `Cargo.toml` (license `MIT OR Apache-2.0`, metadata,
 `include`, release profile, `[package.metadata.deb]`); completion stubs for the
-`.deb` are in `packaging/completions/`. Before publishing to crates.io run
-`cargo publish --dry-run --locked`; it also reports yanked dependencies.
+`.deb` are in `packaging/completions/`. The release workflow publishes on
+crates.io; `cargo publish` by hand only if the workflow can't, from the tagged
+commit, after `cargo publish --dry-run --locked`. `cargo deny` fails on yanked
+crates (`yanked = "deny"`), so update them before a release.
 
 The tag must match `Cargo.toml` or both release pipelines stop. Test changes to
 `ci/*.sh` locally in the CI images with podman before pushing a tag.

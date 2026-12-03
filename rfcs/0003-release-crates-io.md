@@ -1,7 +1,7 @@
 # Publish on crates.io from the release workflow
 
 - RFC: 0003
-- Status: accepted
+- Status: done
 - Spec: none (release process: `agent.md` "Releases", README "Releasing",
   `docs/src/development.md`)
 
@@ -106,12 +106,12 @@ say crates.io is part of the workflow, with the one-time setup; the manual
 ## Implementation plan
 
 1. **No yanked crates**
-   - Status: done
+   - Status: done (72acfd4)
    - Files: `deny.toml`, `Cargo.lock`
    - Result: `cargo deny` fails on a yanked crate; `pin-project-lite` 0.2.19
    - Tests: `cargo deny` before and after the update, all tests
 2. **Release workflow**
-   - Status: done
+   - Status: done (87fcca9)
    - Files: `.github/workflows/release.yml`
    - Result: `verify` checks `main`, packages and runs `cargo deny`; job
      `crates-io` publishes after the GitHub release
@@ -120,10 +120,13 @@ say crates.io is part of the workflow, with the one-time setup; the manual
      and running it was blocked in the agent's sandbox. Run it before the
      merge, or rely on the first release run.
 3. **Docs**
-   - Status: todo
+   - Status: done
    - Files: `agent.md`, `README.md`, `docs/src/development.md`,
      `rfcs/readme.md`
-   - Result: release steps with crates.io and the one-time setup
+   - Result: release steps with crates.io and the one-time setup; releases
+     go through a `release-X.Y.Z` pull request. The duplicated
+     "Releasing" and "GitLab" sections at the top of
+     `docs/src/development.md` are removed.
 
 ## Decisions
 
