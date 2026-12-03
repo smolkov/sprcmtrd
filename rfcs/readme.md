@@ -11,6 +11,7 @@ predictable for everyone involved.
 |-----|-------|--------|
 | [0001](0001-finish-signal-analysis.md) | Finish the signal analysis ideas | done |
 | [0002](0002-chrono-to-jiff.md) | Replace `chrono` with `jiff` | done |
+| [0003](0003-release-crates-io.md) | Publish on crates.io from the release workflow | accepted |
 
 
 
