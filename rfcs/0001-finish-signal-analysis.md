@@ -135,7 +135,7 @@ within ½ f₀ of the nominal frequency".
 ## Implementation plan
 
 1. **Phasor frequency without wrap**
-   - Status: todo
+   - Status: done
    - Files: `src/analysis/frequency.rs`, `spec.md`
    - Result: `frequency --method phasor --cycles 10` and `trend --cycles 10`
      right at 55 Hz

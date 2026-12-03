@@ -611,8 +611,11 @@ System frequency over time and its rate of change (alias `freq`).
   periods long (the signal stopped or paused, e.g. the dead time of a reclose).
 - Phasor: f = f₀ + Δφ / (2π Δt) between the windows of N cycles ending at the
   row and N cycles earlier, repeated twice at the frequency found with
-  windows of whole cycles of it (frequency tracking). None when a phasor is
-  below 5 % of the channel's peak.
+  windows of whole cycles of it (frequency tracking). For N > 1 the frequency
+  is first found this way with windows of one cycle, and the N-cycle windows
+  start at it: their turn is only the rest, so it can't wrap (5 Hz off turns
+  a whole turn in 200 ms). Valid within ½ f₀ of the nominal frequency. None
+  when a phasor is below 5 % of the channel's peak.
 - ROCOF: against the measurement of the N cycles before, over the time between
   the middles of both measurements.
 - Text: header lines (channel, method, nominal, min / max / mean frequency with
@@ -650,7 +653,8 @@ Values over time, cycle by cycle: the phasors command for a series of moments.
 - Frequency: from the turn of a phasor between the window ending at the row
   and the one before it (`samples` earlier), f = f₀ + Δφ / (2π Δt), measured
   again twice with windows of whole cycles of the frequency found (tracking,
-  as `frequency --method phasor`). Valid while |f − f₀| · Δt < ½. The source
+  as `frequency --method phasor`, first with windows of one cycle). Valid
+  within ½ f₀ of the nominal frequency. The source
   is chosen per row from all analog channels of the recording (not only the
   shown ones): the first with a phasor of at least 5 % of its largest sample
   in both windows, in the order positive sequence of the voltage groups,

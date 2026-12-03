@@ -359,6 +359,11 @@ pub fn at(
 
 /// [`turn_with`] at the nominal `frequency`, then measured again with
 /// windows of whole cycles of the frequency found.
+///
+/// Windows longer than one cycle are far apart: a phasor 5 Hz off turns a
+/// whole turn in 200 ms, which looks like no turn. So the frequency is
+/// first found with windows of one cycle (valid within ½ `frequency`), and
+/// the long windows only measure the small rest around it.
 fn tracked(
     phasor: &dyn Fn(&Window) -> Option<Complex>,
     time: &[f64],
@@ -367,13 +372,55 @@ fn tracked(
     frequency: f64,
     level: f64,
 ) -> Option<Measured> {
-    let mut m = turn_with(phasor, time, end, samples, frequency, level)?;
+    let dt = time.get(end)? - time.get(end.checked_sub(1)?)?;
+    let cycle = if dt > 0.0 {
+        (1.0 / frequency / dt).round() as usize
+    } else {
+        samples
+    };
+    if cycle >= 4 && cycle < samples {
+        let coarse = track_from(phasor, time, end, cycle, frequency, level, frequency)?;
+        if !in_range(coarse.frequency, frequency) {
+            return Some(coarse);
+        }
+        return track_from(phasor, time, end, samples, frequency, level, coarse.frequency);
+    }
+    track_from(phasor, time, end, samples, frequency, level, frequency)
+}
+
+/// Whether `f` is within the range tracking follows: ½ to 2 times `nominal`.
+fn in_range(f: f64, nominal: f64) -> bool {
+    (nominal / 2.0..nominal * 2.0).contains(&f)
+}
+
+/// [`turn_with`] with windows of whole cycles of `start` (`samples` is the
+/// window length at `nominal`), then [`TRACKING`] times again at the
+/// frequency found.
+fn track_from(
+    phasor: &dyn Fn(&Window) -> Option<Complex>,
+    time: &[f64],
+    end: usize,
+    samples: usize,
+    nominal: f64,
+    level: f64,
+    start: f64,
+) -> Option<Measured> {
+    let at = |f: f64| {
+        turn_with(
+            phasor,
+            time,
+            end,
+            (samples as f64 * nominal / f).round() as usize,
+            f,
+            level,
+        )
+    };
+    let mut m = at(start)?;
     for _ in 0..TRACKING {
-        if !(frequency / 2.0..frequency * 2.0).contains(&m.frequency) {
+        if !in_range(m.frequency, nominal) {
             break;
         }
-        let tracked = (samples as f64 * frequency / m.frequency).round() as usize;
-        m = turn_with(phasor, time, end, tracked, m.frequency, level)?;
+        m = at(m.frequency)?;
     }
     Some(m)
 }
@@ -581,6 +628,27 @@ mod tests {
         assert_eq!(from_crossings(&x, 0.75, 5, 50.0), None);
         let m = from_crossings(&x, 0.81, 5, 50.0).unwrap();
         assert!(close(m.frequency, 50.0, 1e-9), "{m:?}");
+    }
+
+    #[test]
+    fn long_windows_do_not_wrap() {
+        // 5 Hz off turns a whole turn between windows of 10 cycles (200 ms).
+        for f in [55.0, 45.0, 50.3] {
+            let c = recording(|_| f, 9.0);
+            for cycles in [1, 10, 20] {
+                // One phase over one cycle of 20 samples ripples by its image.
+                let tolerance = if cycles == 1 { 0.02 } else { 0.001 };
+                // Below 50 Hz the tracked windows are longer: the first ones
+                // don't fit.
+                let fits = 2.0 * cycles as f64 / f;
+                let points = run(&c, cycles, Method::Phasor);
+                assert!(points.iter().any(|p| p.time >= fits), "{f} Hz, {cycles} cycles");
+                for p in points.iter().filter(|p| p.time >= fits) {
+                    let found = p.frequency.unwrap();
+                    assert!(close(found, f, tolerance), "{f} Hz, {cycles} cycles: {p:?}");
+                }
+            }
+        }
     }
 
     #[test]
