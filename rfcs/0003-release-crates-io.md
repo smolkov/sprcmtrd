@@ -111,11 +111,14 @@ say crates.io is part of the workflow, with the one-time setup; the manual
    - Result: `cargo deny` fails on a yanked crate; `pin-project-lite` 0.2.19
    - Tests: `cargo deny` before and after the update, all tests
 2. **Release workflow**
-   - Status: todo
+   - Status: done
    - Files: `.github/workflows/release.yml`
    - Result: `verify` checks `main`, packages and runs `cargo deny`; job
      `crates-io` publishes after the GitHub release
-   - Tests: `actionlint`, the `verify` commands locally
+   - Tests: the `verify` commands locally; the YAML parsed and the job
+     order checked. **(changed)** `actionlint` didn't run: downloading
+     and running it was blocked in the agent's sandbox. Run it before the
+     merge, or rely on the first release run.
 3. **Docs**
    - Status: todo
    - Files: `agent.md`, `README.md`, `docs/src/development.md`,

@@ -1,9 +1,11 @@
-# Build release binaries and publish a GitHub release when a version tag is
-# pushed:
+# Build release binaries, publish a GitHub release and publish the crate on
+# crates.io when a version tag is pushed:
 #
-#   git tag v0.1.0 && git push origin v0.1.0
+#   git tag -a v0.1.0 -m "sprcmtrd 0.1.0" && git push origin v0.1.0
 #
-# The tag must match the version in Cargo.toml.
+# The tag must match the version in Cargo.toml and be on main. crates.io uses
+# Trusted Publishing (no stored token): the crate's settings on crates.io
+# name this repository, release.yml and the environment `release`.
 name: Release
 
 on:
@@ -22,11 +24,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The whole history, to check that the tag is on main.
+          fetch-depth: 0
       - name: Tag matches Cargo.toml version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - name: Tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::tag $GITHUB_REF_NAME is not on main; merge the release first"
             exit 1
           fi
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -35,6 +46,13 @@ jobs:
       # No caches in release runs: a poisoned cache would end up in the
       # published binaries.
       - run: cargo test --locked
+      # The crate as crates.io will get it: packaged and built.
+      - run: cargo publish --dry-run --locked
+      # Advisories, yanked crates, licenses of the sources (as deny.yml).
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-deny@0.20.2
+      - run: cargo deny --locked check advisories bans sources
 
   build:
     name: Build ${{ matrix.target }}
@@ -117,3 +135,38 @@ jobs:
             --title "sprcmtrd $GITHUB_REF_NAME" \
             --generate-notes \
             --verify-tag
+
+  crates-io:
+    name: Publish on crates.io
+    # Last: a version on crates.io can't be deleted (only yanked). When the
+    # build or the GitHub release fails, nothing is published; when this job
+    # fails, it can be re-run alone.
+    needs: release
+    runs-on: ubuntu-latest
+    # The same environment as the GitHub release: its approval covers both.
+    environment: release
+    permissions:
+      contents: read
+      # OIDC token for crates.io Trusted Publishing.
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - name: Already on crates.io?
+        id: published
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if cargo info "sprcmtrd@$version" --registry crates-io > /dev/null 2>&1; then
+            echo "::notice::sprcmtrd $version is already on crates.io; nothing to publish"
+            echo "done=true" >> "$GITHUB_OUTPUT"
+          fi
+      # A short-lived token from crates.io, revoked when the job ends.
+      - if: steps.published.outputs.done != 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - if: steps.published.outputs.done != 'true'
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
