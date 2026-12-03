@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
+use jiff::civil::{Date, DateTime, Time};
 
 use crate::complete::{recordings, theme_names};
 
@@ -411,11 +411,11 @@ pub struct ListArgs {
     /// Only recordings that start at or after this time
     /// (`2024-03-15`, `2024-03-15 08:30`, `2024-03-15T08:30:00`).
     #[arg(long, value_parser = parse_since)]
-    pub since: Option<NaiveDateTime>,
+    pub since: Option<DateTime>,
     /// Only recordings that start at or before this time; a date alone
     /// includes the whole day.
     #[arg(long, value_parser = parse_until)]
-    pub until: Option<NaiveDateTime>,
+    pub until: Option<DateTime>,
     /// Only recordings at least this long (`500ms`, `2s`, `1min`; a bare
     /// number is ms).
     #[arg(long, value_parser = parse_duration)]
@@ -1167,28 +1167,27 @@ pub enum RevisionArg {
 }
 
 /// Parses a date or date and time for `--since`; a date alone is its start.
-fn parse_since(s: &str) -> Result<NaiveDateTime, String> {
-    parse_datetime(s, NaiveTime::MIN)
+fn parse_since(s: &str) -> Result<DateTime, String> {
+    parse_datetime(s, Time::MIN)
 }
 
 /// Parses a date or date and time for `--until`; a date alone is its end, so
 /// the whole day is included.
-fn parse_until(s: &str) -> Result<NaiveDateTime, String> {
-    let end_of_day = NaiveTime::from_hms_nano_opt(23, 59, 59, 999_999_999).expect("valid time");
-    parse_datetime(s, end_of_day)
+fn parse_until(s: &str) -> Result<DateTime, String> {
+    parse_datetime(s, Time::MAX)
 }
 
 /// `2024-03-15`, `2024-03-15 08:30`, `2024-03-15 08:30:00(.fff)`, also with
 /// `T` between date and time. A date alone gets `day_time`.
-fn parse_datetime(s: &str, day_time: NaiveTime) -> Result<NaiveDateTime, String> {
+fn parse_datetime(s: &str, day_time: Time) -> Result<DateTime, String> {
     let s = s.trim();
-    if let Ok(date) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        return Ok(date.and_time(day_time));
+    if let Ok(date) = Date::strptime("%Y-%m-%d", s) {
+        return Ok(date.to_datetime(day_time));
     }
     let s = s.replacen('T', " ", 1);
     ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M"]
         .iter()
-        .find_map(|f| NaiveDateTime::parse_from_str(&s, f).ok())
+        .find_map(|f| DateTime::strptime(f, &s).ok())
         .ok_or_else(|| format!("expected a date like 2024-03-15 or 2024-03-15 08:30, got '{s}'"))
 }
 
@@ -1237,7 +1236,7 @@ mod tests {
 
     #[test]
     fn parses_dates_and_durations() {
-        let t = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f").unwrap();
+        let t = |s| DateTime::strptime("%Y-%m-%d %H:%M:%S%.f", s).unwrap();
         assert_eq!(parse_since("2024-03-15"), Ok(t("2024-03-15 00:00:00")));
         assert_eq!(parse_until("2024-03-15"), Ok(t("2024-03-15 23:59:59.999999999")));
         assert_eq!(parse_since("2024-03-15 08:30"), Ok(t("2024-03-15 08:30:00")));

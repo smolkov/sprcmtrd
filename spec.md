@@ -1423,7 +1423,7 @@ user themes are in `~/.config/sprcmtrd/themes/`.
 | `tokio`               | runtime, `select!`, `spawn_blocking` |
 | `futures`             | `StreamExt` for `EventStream` |
 | `clap` (derive)       | argument parsing             |
-| `chrono`              | date/time parsing            |
+| `jiff` (no default features; `std`, `serde`) | dates and times of a recording (civil, no time zone); `chrono` until 1.0, unmaintained |
 | `thiserror`, `anyhow` | errors                       |
 | `regex`               | file picker / list filter    |
 | `serde`, `serde_json` | `info --json`                |

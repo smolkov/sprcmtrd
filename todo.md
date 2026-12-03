@@ -86,7 +86,7 @@ The `frequency` items, the `harmonics` window and the TUI overlay were built in 
 
 ## Refactoring ideas
 
-* [ ] Replace `chrono` with `jiff`: chrono is flagged unmaintained (RUSTSEC-2026-0543, no vulnerability). Used for cfg dates and times, absolute times, `list --since/--until` and export. Remove the ignore in `deny.toml` afterwards.
+* [x] Replace `chrono` with `jiff`: chrono is flagged unmaintained (RUSTSEC-2026-0543, no vulnerability). Used for cfg dates and times, absolute times, `list --since/--until` and export. Remove the ignore in `deny.toml` afterwards. See `rfcs/0002-chrono-to-jiff.md`.
 
 * [x] Separate TUI and CLI logic more cleanly to reduce coupling and improve testability.
 * [x] App module is too large separate into smaller modules for better maintainability. Move key handling into its own module.

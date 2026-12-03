@@ -25,7 +25,7 @@ pub(super) fn column_of(rec: &Recording, t: f64, width: u16) -> Option<u16> {
 
 fn time_label(app: &App, rec: &Recording, t: f64, span: f64) -> String {
     if app.absolute_time {
-        rec.data.absolute_time(t).format("%H:%M:%S%.6f").to_string()
+        rec.data.absolute_time(t).strftime("%H:%M:%S%.6f").to_string()
     } else {
         time(t, span)
     }

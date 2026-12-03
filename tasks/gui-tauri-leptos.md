@@ -22,7 +22,7 @@ own and changes no behaviour.
 
 ## Findings that shape the plan
 
-- `comtrade` and `analysis` are clean already: they use only `chrono`,
+- `comtrade` and `analysis` are clean already: they use only `jiff`,
   `serde`, `memmap2`, `thiserror` and `crate::error`. Nothing in them knows
   about clap, ratatui or tokio, so they move without code changes.
 - `format` uses only `comtrade` (the summary needs `Config`), so it can move
@@ -51,7 +51,7 @@ own and changes no behaviour.
 | Workspace root | The root stays the `sprcmtrd` package (CLI + TUI) and becomes the workspace root too; new crates go in `crates/`, the GUI in `gui/`. `tests/`, `packaging/`, `cargo deb`, the release scripts and `target/release/sprcmtrd` keep working | A virtual root with everything in `crates/`: tidier, but it moves the binary, its tests and the packaging, and touches every CI and release script |
 | Library crates | Two: `sprcmtrd-comtrade` (file format: `comtrade/` + `error.rs`, publishable as the spec suggests) and `sprcmtrd-core` (`analysis/` + `format/`) | One crate for all of it: fewer manifests, but the format library can't be published without the analysis. Or three (format separate): too fine for 1 000 lines |
 | Paths in the binary | `lib.rs` re-exports the crates under the old names (`pub use sprcmtrd_comtrade as comtrade;` and so on), so `crate::comtrade::…` stays and the diff in `command/` and `tui/` is close to zero | Replace every path with `sprcmtrd_comtrade::…`: about 150 changed `use` lines without a functional change |
-| Versions | `[workspace.package]` with one shared version, edition, license, authors; each crate inherits them. Workspace `[workspace.dependencies]` for shared ones (`chrono`, `serde`, `thiserror`) | Independent versions per crate: only needed once a crate is published |
+| Versions | `[workspace.package]` with one shared version, edition, license, authors; each crate inherits them. Workspace `[workspace.dependencies]` for shared ones (`jiff`, `serde`, `thiserror`) | Independent versions per crate: only needed once a crate is published |
 | GUI MSRV | `rust-version = "1.90"` for the two GUI crates only; the CLI, TUI and libraries stay at 1.88. CI's MSRV job checks the non-GUI packages | Raise the whole project to 1.90 |
 | Default build | `default-members` leaves out the GUI, so `cargo build`, `cargo test`, `cargo clippy` and CI behave as today and don't need WebKitGTK. The GUI builds with `cargo tauri dev` / `build` and its own CI job | GUI in every build: every developer and CI runner needs the WebKit packages |
 | GUI app | Its own binary `sprcmtrd-gui` with its own package (`.deb`, AppImage, `.msi`, `.dmg` from `cargo tauri build`) | Tauri built into `sprcmtrd` (`sprcmtrd gui` directly, or a cargo feature `gui`): one binary, but the CLI `.deb` would depend on WebKitGTK, and a feature means two builds to package and test |

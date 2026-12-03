@@ -1,8 +1,8 @@
 //! `events` command: timeline of binary channel changes.
 
+use crate::comtrade::DateTime;
 use crate::term::{out, outln};
 use anyhow::bail;
-use chrono::NaiveDateTime;
 use serde::Serialize;
 
 use super::select_channels;
@@ -23,7 +23,8 @@ struct JsonEvent<'a> {
 #[derive(Serialize)]
 struct Json<'a> {
     file: String,
-    trigger_time: NaiveDateTime,
+    #[serde(serialize_with = "crate::comtrade::time::serialize")]
+    trigger_time: DateTime,
     /// Window start in s relative to the trigger.
     from_s: f64,
     /// Window end in s relative to the trigger.
@@ -58,7 +59,7 @@ impl EventsArgs {
         let range = c.index_range(t0, t1);
         let list = events::events(&binary, c.time(), range.clone());
         let trigger = c.config.trigger_time;
-        let absolute = |t: f64| c.absolute_time(t).format("%Y-%m-%d %H:%M:%S%.6f").to_string();
+        let absolute = |t: f64| c.absolute_time(t).strftime("%Y-%m-%d %H:%M:%S%.6f").to_string();
         let name = c.name();
 
         if json {
@@ -90,7 +91,7 @@ impl EventsArgs {
                 "Window",
                 format!("{} .. {} ({} samples)", signed(t0), signed(t1), range.len()),
             ),
-            ("Trigger", trigger.format("%Y-%m-%d %H:%M:%S%.6f").to_string()),
+            ("Trigger", trigger.strftime("%Y-%m-%d %H:%M:%S%.6f").to_string()),
         ]);
         if binary.is_empty() {
             out += "\nThe recording has no binary channels.\n";

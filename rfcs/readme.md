@@ -10,6 +10,7 @@ predictable for everyone involved.
 | RFC | Title | Status |
 |-----|-------|--------|
 | [0001](0001-finish-signal-analysis.md) | Finish the signal analysis ideas | done |
+| [0002](0002-chrono-to-jiff.md) | Replace `chrono` with `jiff` | done |
 
 
 

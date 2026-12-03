@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use crate::comtrade::DateTime;
 use anyhow::Context as _;
-use chrono::NaiveDateTime;
 use regex::{Regex, RegexBuilder};
 
 use crate::args::{ListArgs, SortKey};
@@ -34,9 +34,9 @@ pub struct Filters {
     /// Regular expression on the station name.
     pub station: Option<Regex>,
     /// Earliest start time.
-    pub since: Option<NaiveDateTime>,
+    pub since: Option<DateTime>,
     /// Latest start time.
-    pub until: Option<NaiveDateTime>,
+    pub until: Option<DateTime>,
     /// Shortest duration in s; recordings without a known duration are left out.
     pub min_duration: Option<f64>,
     /// Longest duration in s; recordings without a known duration are left out.
@@ -259,7 +259,7 @@ fn row_cells(r: &Row, live: bool) -> Vec<String> {
             c.station_name.clone(),
             c.revision.to_string(),
             c.data_format.to_string(),
-            c.start_time.format("%Y-%m-%d %H:%M:%S").to_string(),
+            c.start_time.strftime("%Y-%m-%d %H:%M:%S").to_string(),
             c.duration().map_or_else(|| "-".into(), |d| time(d, d)),
             c.sample_rates
                 .first()

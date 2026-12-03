@@ -184,7 +184,7 @@ pub(super) fn scan(
             .map(|c| {
                 (
                     c.station_name,
-                    c.start_time.format("%Y-%m-%d %H:%M:%S").to_string(),
+                    c.start_time.strftime("%Y-%m-%d %H:%M:%S").to_string(),
                     c.analog.len(),
                     c.binary.len(),
                 )
