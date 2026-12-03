@@ -68,6 +68,14 @@ q quit  o open  i info  ? help  Space toggle  + zoom  ← cursor  Shift+← pan 
   current in the window (breaker open) are left out. Both axes have the same
   Ω per dot, so angles look right. It needs a voltage and a current A/B/C
   group (found by unit).
+- **Phasors at the cursor:** `P` opens an overlay with the phasors of the
+  shown analog channels over one cycle ending at the cursor (the window of the
+  RMS and harmonics views, fitted to the measured frequency): a phasor diagram
+  (voltages and currents each scaled to their largest, angles relative to the
+  first channel), a table of RMS and angle, the symmetrical components of each
+  A/B/C group, and per channel the THD and the orders 2 … 9 in % of the
+  fundamental. It follows the cursor (`←` / `→`, `t`), `↑` / `↓` scroll it,
+  `P` or `Esc` close it. It needs a line frequency.
 - **Scrolling:** analog plots are at least 5 rows high. When the shown channels
   don't fit, the plots scroll (`PgUp` / `PgDn`, or select a channel in the
   sidebar); a scrollbar on the right border and `channels 4–9 of 18` in the
@@ -105,6 +113,7 @@ q quit  o open  i info  ? help  Space toggle  + zoom  ← cursor  Shift+← pan 
 | `f`                 | Waveform / harmonics over time                |
 | `1` … `9`           | Harmonics view: show / hide order 1 … 9       |
 | `z`                 | Waveform / impedance trajectories (R-X)       |
+| `P`                 | Phasors and harmonics at the cursor           |
 | `g`                 | Group phases in one plot / one plot per channel |
 | `m`                 | Relative / absolute time                      |
 | `s`                 | Show / hide sidebar                           |

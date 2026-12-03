@@ -110,6 +110,12 @@ pub enum Overlay {
         /// Scroll offset.
         scroll: u16,
     },
+    /// Phasors, symmetrical components and harmonics at the cursor; follows
+    /// the cursor while open.
+    Phasors {
+        /// Scroll offset.
+        scroll: u16,
+    },
     /// File picker.
     Picker(Picker),
     /// Configuration (theme and key bindings).
@@ -431,8 +437,19 @@ impl App {
     }
 
     fn overlay_action(&mut self, action: Action) {
+        let phasors = matches!(self.overlay, Some(Overlay::Phasors { .. }));
+        // The phasors follow the cursor: it moves as without the overlay.
+        if phasors
+            && matches!(
+                action,
+                Action::CursorLeft | Action::CursorRight | Action::PanLeft | Action::PanRight | Action::Trigger
+            )
+        {
+            self.recording_action(action);
+            return;
+        }
         let scroll = match &mut self.overlay {
-            Some(Overlay::Help { scroll } | Overlay::Info { scroll }) => scroll,
+            Some(Overlay::Help { scroll } | Overlay::Info { scroll } | Overlay::Phasors { scroll }) => scroll,
             _ => return,
         };
         if let Some(by) = step(action) {
@@ -446,6 +463,8 @@ impl App {
             Action::Quit | Action::Close => self.overlay = None,
             Action::Help if matches!(self.overlay, Some(Overlay::Help { .. })) => self.overlay = None,
             Action::Info if matches!(self.overlay, Some(Overlay::Info { .. })) => self.overlay = None,
+            Action::Phasors if phasors => self.overlay = None,
+            Action::Phasors => self.open_phasors(),
             Action::Help => self.overlay = Some(Overlay::Help { scroll: 0 }),
             Action::Info => self.overlay = Some(Overlay::Info { scroll: 0 }),
             Action::Open => self.open_picker(self.picker_dir()),
@@ -468,6 +487,7 @@ impl App {
             }
             Action::Close => {}
             Action::Config => self.open_config(),
+            Action::Phasors => self.open_phasors(),
             Action::Focus => {
                 self.focus = match self.focus {
                     Focus::Sidebar => Focus::Plot,
@@ -529,6 +549,17 @@ impl App {
                 self.set_status(format!("RMS {}", self.dc_label()), StatusKind::Info);
             }
             _ => self.recording_action(action),
+        }
+    }
+
+    /// Opens the phasors overlay; it needs a recording with a line frequency.
+    fn open_phasors(&mut self) {
+        match &self.recording {
+            None => self.no_recording(),
+            Some(rec) if rec.line_frequency().is_none() => {
+                self.set_status("the recording has no line frequency for phasors", StatusKind::Info);
+            }
+            Some(_) => self.overlay = Some(Overlay::Phasors { scroll: 0 }),
         }
     }
 

@@ -50,6 +50,8 @@ pub enum Action {
     GroupView,
     WaveformView,
     NextView,
+    /// Phasors and harmonics at the cursor.
+    Phasors,
 }
 
 /// Default key binding of an action.
@@ -340,6 +342,13 @@ pub const BINDINGS: &[Binding] = &[
         name: "impedance_view",
         keys: &["z"],
         help: "Toggle waveform / impedance trajectories (R-X)",
+        hint: None,
+    },
+    Binding {
+        action: Action::Phasors,
+        name: "phasors",
+        keys: &["P"],
+        help: "Phasors, symmetrical components and harmonics at the cursor",
         hint: None,
     },
     Binding {

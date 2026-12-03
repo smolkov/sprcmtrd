@@ -574,36 +574,57 @@ Harmonic spectrum and total harmonic distortion per channel at one moment.
 - Arguments: `<FILE>`, `--at <ms>` (window end relative to the trigger,
   default 0), `--cycles <N>` (window length, default 1), `--channels <LIST>`
   (analog; naming a binary channel is an error), `--max-order <N>` (default
-  50, at least 2), `--frequency <Hz>`, `--angles`, `--json`; global
-  `--secondary`.
-- Method: DFT at each order of the fundamental over the same window as
-  `phasors` (`analysis::phasor::dft`); exact over whole cycles. The highest
-  order is limited to below half the sample rate (40 samples per cycle → 19th);
-  the output says so when `--max-order` is above it.
+  50, at least 2), `--frequency <Hz>` (a fixed window at it, see below),
+  `--angles`, `--json`; global `--secondary`.
+- Frequency: the window is `--cycles` cycles of the frequency measured at the
+  window end: the last period between zero crossings of the strongest voltage
+  with crossings, else current (`frequency::Track::frequency_at`, as the TUI
+  harmonics view), else the line frequency. Off nominal a fixed window shows
+  the fundamental as false harmonics (55 Hz with a 50 Hz window: 8 % "2nd").
+  `--frequency` gives a fixed window of whole cycles of that frequency, no
+  measurement (the behaviour until 1.0).
+- Method: DFT at each order of the fundamental over that window; exact over
+  whole cycles. Off nominal a cycle isn't a whole number of samples (55 Hz at
+  4 kHz: 72.7): the samples inside count fully, the oldest by the part of its
+  slot inside the window (`analysis::harmonics::spectrum_fitted`, the same
+  weighting as `sliding`). The highest order is limited to below half the
+  sample rate (40 samples per cycle → 19th); the output says so when
+  `--max-order` is above it.
 - Values: the fundamental as RMS; DC (mean over the window) and each harmonic
   in % of the fundamental peak; THD = RMS of the harmonics 2…max / fundamental,
   labelled with the orders it covers (`THD 2–19`). Angles (with `--angles`)
   relative to the channel's fundamental shifted by the order, φₕ − h·φ₁, so they
   describe the waveform's shape wherever the window starts; `-` for a harmonic
   below 0.05 %.
-- Text: header lines (window, orders, side) and a table with a row per value
+- Text: header lines (window with the samples, one decimal when not whole,
+  and `55.000 Hz measured from VA`, `50 Hz` for `--frequency`, or
+  `50 Hz, nominal (nothing to measure)`; orders; side) and a table with a row per value
   (fundamental, DC, 2 … max, THD) and a column per channel (unit in the
   header). A channel with a missing value in the window shows `-` and a note.
-- JSON: `file`, `side`, `frequency`, `from_s`, `at_s`, `samples`, `max_order`,
+- JSON: `file`, `side`, `frequency` (the one used), `frequency_source`
+  (channel id or `null`), `from_s` (first sample, which may count in part),
+  `at_s`, `samples` (with decimals when not whole), `max_order`,
   `channels[]` with `fundamental`, `dc`, `thd`, `harmonics[]` (`order`,
   `magnitude` RMS, `percent`, `angle`) or `error`.
-- Library: `analysis::harmonics` (`spectrum`, `max_order`, `Spectrum`).
+- Library: `analysis::harmonics` (`spectrum`, `spectrum_fitted`,
+  `fitted_start`, `max_order`, `Spectrum`).
 
 ### `frequency` command
 
 System frequency over time and its rate of change (alias `freq`).
 
-- Arguments: `<FILE>`, `--channel <CH>` (analog; default the first channel
-  with a voltage unit, else the first analog channel; a binary channel is an
-  error), `--method crossings|phasor` (default crossings), `--from` / `--to`,
+- Arguments: `<FILE>`, `--channel <CH>` (analog; a binary channel is an
+  error), `--method crossings|phasor` (default phasor), `--from` / `--to`,
   `--step` (as in `trend`), `--cycles <N>` (measurement length, default 1;
   whole with crossings), `--frequency <Hz>` (nominal, default the line
   frequency), `--format text|csv|json`; global `--secondary`.
+- Source: with `--channel`, that channel. Without, the phasor method picks
+  the source per row as `trend` does (`analysis::frequency::sources`,
+  positive sequence of the voltage groups first), so the image of a single
+  phase off nominal drops out; the crossings method needs one waveform and
+  measures the strongest voltage with zero crossings, else current
+  (`frequency::Track`), else the first voltage, else the first analog
+  channel. Until 1.0 the default was crossings on the first voltage.
 - Crossings: rising zero crossings, linearly interpolated, with hysteresis
   (armed below −5 % of the channel's peak); f = N / (time from the first to the
   last of the N + 1 crossings up to the row). None across a missing value, or
@@ -611,18 +632,25 @@ System frequency over time and its rate of change (alias `freq`).
   periods long (the signal stopped or paused, e.g. the dead time of a reclose).
 - Phasor: f = f₀ + Δφ / (2π Δt) between the windows of N cycles ending at the
   row and N cycles earlier, repeated twice at the frequency found with
-  windows of whole cycles of it (frequency tracking). None when a phasor is
-  below 5 % of the channel's peak.
-- ROCOF: against the measurement of the N cycles before, over the time between
-  the middles of both measurements.
-- Text: header lines (channel, method, nominal, min / max / mean frequency with
-  times, largest ROCOF) and a table `time | f | Δf | df/dt`. CSV:
-  `time_ms,frequency_hz,deviation_hz,rocof_hz_per_s`. JSON: `channel`,
-  `method`, `nominal`, `cycles`, `samples`, `step_samples`, `summary`
-  (`min`, `max`, `rocof` as `value` / `time_s`, `mean`) and `points[]`
-  (`time_s`, `frequency`, `deviation`, `rocof`). Missing values as in `trend`.
-- Library: `analysis::frequency` (`series`, `crossings`, `from_crossings`,
-  `from_turn`, `summary`); `trend` uses `from_turn` too.
+  windows of whole cycles of it (frequency tracking). For N > 1 the frequency
+  is first found this way with windows of one cycle, and the N-cycle windows
+  start at it: their turn is only the rest, so it can't wrap (5 Hz off turns
+  a whole turn in 200 ms). Valid within ½ f₀ of the nominal frequency. None
+  when a phasor is below 5 % of the channel's peak.
+- ROCOF: against the measurement of the N cycles before (of the same
+  source), over the time between the middles of both measurements.
+- Text: header lines (`Channel` or, with the automatic source, `Source` with
+  the sources used as in `trend`, method, nominal, min / max / mean frequency
+  with times, largest ROCOF) and a table `time | f | Δf | df/dt`, with a
+  column `f from` after `f` when more than one source is used. CSV:
+  `time_ms,frequency_hz,deviation_hz,rocof_hz_per_s`, with the automatic
+  source `time_ms,source,frequency_hz,…`. JSON: `channel` (`index`, `id`,
+  `unit`) or `sources[]` (`id`, `channels`), `method`, `nominal`, `cycles`,
+  `samples`, `step_samples`, `summary` (`min`, `max`, `rocof` as `value` /
+  `time_s`, `mean`) and `points[]` (`time_s`, `frequency`, `deviation`,
+  `rocof`, with the automatic source `source`). Missing values as in `trend`.
+- Library: `analysis::frequency` (`series`, `series_from`, `sources`,
+  `crossings`, `from_crossings`, `from_turn`, `summary`); `trend` uses `at`.
 
 ### `trend` command
 
@@ -650,7 +678,8 @@ Values over time, cycle by cycle: the phasors command for a series of moments.
 - Frequency: from the turn of a phasor between the window ending at the row
   and the one before it (`samples` earlier), f = f₀ + Δφ / (2π Δt), measured
   again twice with windows of whole cycles of the frequency found (tracking,
-  as `frequency --method phasor`). Valid while |f − f₀| · Δt < ½. The source
+  as `frequency --method phasor`, first with windows of one cycle). Valid
+  within ½ f₀ of the nominal frequency. The source
   is chosen per row from all analog channels of the recording (not only the
   shown ones): the first with a phasor of at least 5 % of its largest sample
   in both windows, in the order positive sequence of the voltage groups,
@@ -1081,8 +1110,26 @@ runs the event loop and always restores the terminal, also on panic
   one shared time axis with a vertical cursor and trigger marker. Scrolls when
   the shown channels don't fit (see Plots).
 - **Footer:** key hints for the current mode and status (loading, errors, cursor values).
-- **Overlays:** file picker, info, help. Drawn on top of the main layout with a
-  cleared background.
+- **Overlays:** file picker, info, help, configuration, phasors. Drawn on top
+  of the main layout with a cleared background.
+- **Phasors overlay** (`P`, binding `phasors`; toggles like `i`): the
+  fundamental phasors of the shown analog channels over one cycle of
+  `Recording::rms_seconds` ending at the cursor (the window of the RMS and
+  harmonics views), on the side from `p`, from
+  `analysis::harmonics::spectrum_fitted`. Title `Phasors at <cursor time>`.
+  Top half: a phasor diagram (ratatui `Canvas`, braille, about square; axes and
+  unit circle muted), one line from the origin per channel in its plot color
+  with its id at the tip, each quantity (V, A, others) scaled to its largest,
+  angles relative to the first channel with a fundamental. Beside it, as many
+  of these sections as fit, the others scroll below (`↑` / `↓`, `Home` /
+  `End`): a header line (`1 cycle at 50.000 Hz · angles to IA · primary`);
+  `Fundamental` (`channel | unit | RMS | angle`, `-` without a value); per
+  A/B/C group of the shown channels `Symmetrical components` (`+ - 0 -/+`, a
+  component below 1e-6 of the largest as `0`); `Harmonics in % of the
+  fundamental` (`channel | THD 2–max | 2 … 9`). Below an inner size of 60 × 16
+  there is no diagram. `←` / `→`, `H` / `L` and `t` move the cursor with the
+  overlay open, so it follows. Without a recording or a line frequency a footer
+  message instead.
 - **Small terminals:** minimum supported size 80×24. Below that, show a
   "terminal too small" message instead of a broken layout.
 
@@ -1229,6 +1276,7 @@ runs the event loop and always restores the terminal, also on panic
 | `f`                 | Toggle waveform / harmonics over time    |
 | `1` … `9`           | Harmonics view: show / hide order 1 … 9  |
 | `z`                 | Toggle waveform / impedance trajectories |
+| `P`                 | Phasors overlay at the cursor            |
 | `g`                 | Group phases / one plot per channel      |
 | `T`                 | Next color theme (not saved)             |
 | `Ctrl+,`, `c`       | Open configuration overlay               |

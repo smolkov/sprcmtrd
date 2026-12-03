@@ -8,6 +8,7 @@ mod header;
 mod help;
 mod impedance;
 mod info;
+mod phasors;
 mod plot;
 mod time_axis;
 
@@ -71,6 +72,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     match &app.overlay {
         Some(Overlay::Help { scroll }) => help::render(f, area, app, *scroll),
         Some(Overlay::Info { scroll }) => info::render(f, area, app, *scroll),
+        Some(Overlay::Phasors { scroll }) => phasors::render(f, area, app, *scroll),
         Some(Overlay::Picker(p)) => filepicker::render(f, area, app, p),
         Some(Overlay::Config(state)) => config::render(f, area, app, state),
         None => {}
@@ -218,7 +220,7 @@ mod tests {
         assert!(screen.contains("Recording info"));
         assert!(screen.contains("SUBSTATION A"));
         app.on_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT));
-        let help = render(&app, 100, 48);
+        let help = render(&app, 100, 50);
         assert!(help.contains("Next color theme"), "{help}");
         // The nine harmonic order keys share one line.
         assert!(
@@ -228,6 +230,74 @@ mod tests {
         );
         assert!(!help.contains("order 2"), "{help}");
         assert!(render(&app, 60, 20).contains("Terminal too small"));
+    }
+
+    #[test]
+    fn phasors_overlay_follows_the_cursor() {
+        use crate::tui::app::Overlay;
+
+        let mut app = app();
+        press(&mut app, KeyCode::Char('P'), KeyModifiers::SHIFT);
+        assert!(matches!(app.overlay, Some(Overlay::Phasors { .. })));
+        let screen = render(&app, 110, 40);
+        if std::env::var_os("SHOW_SCREEN").is_some() {
+            println!("{screen}");
+        }
+        for text in [
+            "Phasors at ",
+            "1 cycle at 50.000 Hz · angles to IA · primary",
+            "Fundamental",
+            "Symmetrical components",
+            "IA IB IC",
+            "Harmonics in % of the fundamental",
+            "THD 2–",
+        ] {
+            assert!(screen.contains(text), "{text}\n{screen}");
+        }
+        // The diagram is drawn with braille dots.
+        assert!(
+            screen.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
+            "{screen}"
+        );
+        // The smallest terminal still has room for the diagram and the text.
+        let small = render(&app, 80, 24);
+        assert!(small.contains("Fundamental"), "{small}");
+
+        // ← / → move the cursor with the overlay open; ↓ scrolls it.
+        let before = app.recording.as_ref().unwrap().cursor;
+        press(&mut app, KeyCode::Right, KeyModifiers::NONE);
+        assert!(matches!(app.overlay, Some(Overlay::Phasors { .. })));
+        assert!(app.recording.as_ref().unwrap().cursor > before);
+        render(&app, 80, 24);
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(overlay_scroll(&app), 1.min(app.overlay_scroll_max.get()));
+        press(&mut app, KeyCode::Char('P'), KeyModifiers::SHIFT);
+        assert!(app.overlay.is_none());
+        press(&mut app, KeyCode::Char('P'), KeyModifiers::SHIFT);
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.overlay.is_none());
+        // `p` stays primary / secondary.
+        press(&mut app, KeyCode::Char('p'), KeyModifiers::NONE);
+        assert!(app.overlay.is_none());
+    }
+
+    #[test]
+    fn phasors_overlay_needs_a_recording() {
+        let ctx = Context {
+            global: GlobalOpts {
+                theme: Some(ThemeChoice::named("dark")),
+                secondary: false,
+                no_color: true,
+                verbose: 0,
+            },
+            config: Default::default(),
+            config_path: None,
+        };
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(&ctx, tx).unwrap();
+        press(&mut app, KeyCode::Char('P'), KeyModifiers::SHIFT);
+        assert!(app.overlay.is_none());
+        assert!(app.status.as_ref().unwrap().text.contains("no recording loaded"));
     }
 
     /// Second to last row: the time axis inside the plot border.
@@ -712,7 +782,7 @@ mod tests {
         use crate::tui::app::Overlay;
 
         match app.overlay {
-            Some(Overlay::Help { scroll } | Overlay::Info { scroll }) => scroll,
+            Some(Overlay::Help { scroll } | Overlay::Info { scroll } | Overlay::Phasors { scroll }) => scroll,
             _ => panic!("no text overlay open"),
         }
     }

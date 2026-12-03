@@ -194,7 +194,7 @@ fn common_start(ids: [&str; 3]) -> String {
 
 /// Short name of a frequency source: `uL+` for the positive sequence of
 /// uL1E, uL2E, uL3E (`+` alone without a common start), or the channel id.
-fn source_name(channels: &[&AnalogChannel], source: Source) -> String {
+pub(super) fn source_name(channels: &[&AnalogChannel], source: Source) -> String {
     match source {
         Source::Group(p) => common_start(p.map(|i| channels[i].info.id.as_str())) + "+",
         Source::Channel(i) => channels[i].info.id.clone(),
@@ -202,7 +202,7 @@ fn source_name(channels: &[&AnalogChannel], source: Source) -> String {
 }
 
 /// A frequency source for the header: `uL+ (uL1E uL2E uL3E)`, `A6 uL1E`.
-fn source_text(channels: &[&AnalogChannel], name: &str, source: Source) -> String {
+pub(super) fn source_text(channels: &[&AnalogChannel], name: &str, source: Source) -> String {
     match source {
         Source::Group(p) => format!("{name} ({})", p.map(|i| channels[i].info.id.as_str()).join(" ")),
         Source::Channel(i) => format!("A{} {}", channels[i].info.index, channels[i].info.id),

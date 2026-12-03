@@ -268,9 +268,11 @@ pub enum Command {
 
     /// Harmonic spectrum and THD per channel at one moment.
     ///
-    /// A DFT over whole cycles ending at --at, like phasors. Harmonics and DC
-    /// in % of the fundamental; orders up to --max-order, at most below half
-    /// the sample rate.
+    /// A DFT over whole cycles ending at --at, like phasors, fitted to the
+    /// frequency measured there (strongest voltage, else current), so off
+    /// nominal the fundamental shows no false harmonics. Harmonics and DC in %
+    /// of the fundamental; orders up to --max-order, at most below half the
+    /// sample rate.
     ///
     /// Examples:
     ///   sprcmtrd harmonics fault.cfg --at 40 --channels IA,IB,IC
@@ -294,11 +296,12 @@ pub enum Command {
 
     /// System frequency over time and its rate of change (ROCOF).
     ///
-    /// Measured on one channel (default: the first voltage) over --cycles
-    /// cycles ending at each row: the periods between rising zero crossings,
-    /// or the turn of the phasor (with frequency tracking). The ROCOF compares
-    /// each measurement with the one of the cycles before it. For frequency
-    /// events use more cycles, e.g. --cycles 5 --step 100ms.
+    /// Measured over --cycles cycles ending at each row: the turn of the
+    /// phasor (with frequency tracking) or the periods between rising zero
+    /// crossings. Without --channel the phasor comes from the voltages
+    /// (positive sequence) if they have a signal, else the currents. The
+    /// ROCOF compares each measurement with the one of the cycles before it.
+    /// For frequency events use more cycles, e.g. --cycles 5 --step 100ms.
     ///
     /// Examples:
     ///   sprcmtrd frequency fault.cfg
@@ -901,7 +904,8 @@ pub struct HarmonicsArgs {
     /// Highest harmonic order (limited to below half the sample rate).
     #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(2..))]
     pub max_order: u32,
-    /// Fundamental frequency in Hz. Default: the line frequency of the recording.
+    /// Fundamental frequency in Hz: a fixed window of whole cycles of it.
+    /// Default: the frequency measured at --at, else the line frequency.
     #[arg(long)]
     pub frequency: Option<f64>,
     /// Also show the angle of each harmonic (relative to the fundamental).
@@ -963,12 +967,13 @@ pub struct FrequencyArgs {
     /// Any file of the recording (.cfg, .dat, .cff, ...).
     #[arg(value_hint = ValueHint::FilePath, add = ArgValueCompleter::new(recordings))]
     pub file: PathBuf,
-    /// Analog channel to measure (index or id). Default: the first voltage
-    /// channel, else the first analog channel.
+    /// Analog channel to measure (index or id). Default: the positive
+    /// sequence of the voltages, else the currents (with --method crossings
+    /// the strongest voltage, else current).
     #[arg(long)]
     pub channel: Option<String>,
     /// How the frequency is measured.
-    #[arg(long, value_enum, default_value_t = FrequencyMethod::Crossings)]
+    #[arg(long, value_enum, default_value_t = FrequencyMethod::Phasor)]
     pub method: FrequencyMethod,
     /// Start of the time range in ms relative to the trigger.
     #[arg(long, allow_hyphen_values = true)]

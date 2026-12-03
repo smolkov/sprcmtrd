@@ -74,7 +74,10 @@ a phase to phase fault as negative sequence without zero sequence.
 `trend` estimates the system frequency from how far a phasor **turns**
 between the window ending at the row and the one before it: a signal at
 f₀ + Δf turns by 2π·Δf·Δt, so f = f₀ + Δφ / (2π·Δt). This is valid while
-|Δf|·Δt < ½, that is within ±25 Hz for one-cycle windows.
+|Δf|·Δt < ½, that is within ±25 Hz for one-cycle windows. Longer windows are
+further apart: 5 Hz off turns a whole turn between windows of 10 cycles,
+which looks like no turn. So the frequency is first found with windows of one
+cycle, and windows of more cycles start at it and only measure the small rest.
 
 The windows are whole cycles of the nominal frequency. Off nominal, the DFT
 of a single phase has an **image**: the negative-frequency half of the cosine
@@ -91,25 +94,23 @@ tracking), which removes what is left of the image. A recording at 55 Hz
 measured this way gives 55.000 Hz; from one phase without tracking it ripples
 by about ±0.5 Hz. Rows without a usable source have no frequency.
 
-The `frequency` command measures one channel over `--cycles` cycles N ending
-at each row, with one of two methods:
+The `frequency` command measures over `--cycles` cycles N ending at each
+row, with one of two methods:
 
-- **Zero crossings** (default): the time of each rising zero crossing is
-  interpolated between the two samples around it; the frequency is N periods
-  over the time between the first and the last of N + 1 crossings. A crossing
-  counts only after the signal was below −5 % of the channel's largest value
+- **Phasor** (default): the turn of the fundamental phasor between the window
+  of N cycles ending at the row and the one before it, as above, from the
+  same sources as `trend` (or the `--channel` given). It stands for the
+  middle of both windows, N cycles back, and needs the phasor above 5 % of
+  the source's largest value.
+- **Zero crossings**: one channel, by default the strongest voltage. The
+  time of each rising zero crossing is interpolated between the two samples
+  around it; the frequency is N periods over the time between the first and
+  the last of N + 1 crossings. A crossing counts only after the signal was below −5 % of the channel's largest value
   (hysteresis), so noise around zero adds none. A constant DC offset doesn't
   change the periods. The measurement stands for the middle of its periods,
   N/2 cycles back; it is gone when the last crossing is more than 1.5 nominal
   periods old (the signal stopped) or a period is longer than that (a pause,
   such as the dead time of a reclose).
-- **Phasor**: the turn of the fundamental phasor between the window of N
-  cycles ending at the row and the one before it, as above. Off the nominal
-  frequency, the DFT of a single phase has an image that makes the angle
-  ripple; the measurement is repeated twice with windows of whole cycles of
-  the frequency found (frequency tracking), which removes it. It stands for
-  the middle of both windows, N cycles back, and needs the phasor above 5 % of
-  the channel's largest value.
 
 The **ROCOF** (df/dt) compares each measurement with the one of the N cycles
 before it, over the time between their middles. A phase jump (fault
@@ -120,7 +121,13 @@ are best measured over 5 or more cycles.
 ## Harmonics
 
 `harmonics` runs the DFT at each multiple of the fundamental over the same
-window; over whole cycles this is exact for harmonics. Orders above half the
+window; over whole cycles this is exact for harmonics. The window is fitted to
+the frequency measured at its end (the last period between zero crossings of
+the strongest voltage, as in the TUI): with a fixed 50 Hz window a 55 Hz
+signal is not a whole number of cycles, and the fundamental leaks into all
+orders (about 8 % "2nd"). A cycle at 55 Hz is not a whole number of samples
+either; the oldest sample then counts by the part of its slot inside the
+window. `--frequency` keeps a fixed window. Orders above half the
 sample rate cannot be represented by the samples, so the highest order is
 limited (to the 19th at 40 samples per cycle).
 

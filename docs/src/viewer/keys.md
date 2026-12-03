@@ -27,6 +27,7 @@
 | `f`                 | Waveform / harmonics over time                |
 | `1` … `9`           | Harmonics view: show / hide order 1 … 9       |
 | `z`                 | Waveform / impedance trajectories (R-X)       |
+| `P`                 | Phasors and harmonics at the cursor           |
 | `g`                 | Group phases in one plot / one plot per channel |
 | `m`                 | Relative / absolute time                      |
 | `s`                 | Show / hide sidebar                           |
