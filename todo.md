@@ -106,7 +106,7 @@ The `frequency` items, the `harmonics` window and the TUI overlay were built in 
 
 ### Library
 
-* [ ] Make `comtrade` its own crate in a workspace (`sprcmtrd-comtrade`). The spec already says it could be published; a crate boundary enforces the layering rule at compile time and is a first step for the web / Tauri UIs.
+* [ ] Workspace with a library crate `sprcmtrd-core` for every interface, the first step for GUIs. See `rfcs/0004-workspace-core-crate.md`.
 * [ ] Large files (spec goal: ≥ 100 MB `.dat`): `Comtrade::open` copies all samples into vectors, `write::encode` builds a `Vec<Option<f64>>` per channel and `export --format json` builds the whole document in memory. Measure with a generated large file first, then stream or work on the memory-mapped data where it matters.
 * [ ] `round12` formats and parses a string for every value (`format!("{v:.11e}")`); fine for stats, slow for `export` of large files. Replace with numeric rounding and benchmark.
 

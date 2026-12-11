@@ -256,7 +256,7 @@ mod tests {
     fn data(name: &str) -> RecordingPath {
         RecordingPath::from_file(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/data")
+                .join("../sprcmtrd/tests/data")
                 .join(name),
         )
         .unwrap()

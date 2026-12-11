@@ -23,8 +23,8 @@ sudo apt install ./sprcmtrd_1.1.0-1_amd64.deb     # arm64 for aarch64
 **With Cargo** (Rust 1.88 or newer), from the repository or a checkout:
 
 ```sh
-cargo install --git https://github.com/smolkov/sprcmtrd --locked
-cargo install --path . --locked
+cargo install --git https://github.com/smolkov/sprcmtrd --locked sprcmtrd
+cargo install --path crates/sprcmtrd --locked
 ```
 
 or build and run from the repository:

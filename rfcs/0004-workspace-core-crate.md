@@ -153,7 +153,7 @@ No new ones. The existing ones are divided between the crates.
 Steps 2 to 4 are separate pull requests; the work can stop after any of them.
 
 1. **Workspace, move the library**
-   - Status: todo
+   - Status: done
    - Files: `Cargo.toml`, `crates/`, `.gitattributes`, `.github/`,
      `.gitlab-ci.yml`, `ci/`, `spec.md`, `agent.md`, `README.md`, `docs/src/`
    - Result: two crates; `comtrade`, `analysis`, `format`, `error` moved with

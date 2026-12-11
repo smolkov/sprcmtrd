@@ -7,9 +7,9 @@ name: Dependencies
 on:
   push:
     branches: [main]
-    paths: [Cargo.toml, Cargo.lock, deny.toml, .github/workflows/deny.yml]
+    paths: [Cargo.toml, "crates/*/Cargo.toml", Cargo.lock, deny.toml, .github/workflows/deny.yml]
   pull_request:
-    paths: [Cargo.toml, Cargo.lock, deny.toml, .github/workflows/deny.yml]
+    paths: [Cargo.toml, "crates/*/Cargo.toml", Cargo.lock, deny.toml, .github/workflows/deny.yml]
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:

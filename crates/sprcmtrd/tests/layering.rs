@@ -1,15 +1,13 @@
 //! Keeps the module layers apart: the commands (CLI) and the TUI share the
-//! library modules but never use each other, and the library modules don't
-//! use the layers above them. Checked from the `crate::…` paths in the sources.
+//! library (`sprcmtrd-core`) but never use each other. Checked from the
+//! `crate::…` paths in the sources. The library can't use this crate at all;
+//! its own layers are checked in its `tests/layering.rs`.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 /// Top-level modules each layer may use (besides itself).
 const ALLOWED: &[(&str, &[&str])] = &[
-    ("comtrade", &["error"]),
-    ("analysis", &["comtrade"]),
-    ("format", &["comtrade"]),
     ("term", &["args"]),
     (
         "command",

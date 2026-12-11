@@ -23,6 +23,7 @@ fn filter(verbose: u8) -> EnvFilter {
         2 => "debug",
         _ => "trace",
     };
+    // Matches by prefix, so `sprcmtrd_core` too.
     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(format!("sprcmtrd={level}")))
 }
 

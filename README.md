@@ -53,8 +53,8 @@ sudo apt install ./sprcmtrd_1.1.0-1_amd64.deb     # arm64 for aarch64
 **With Cargo** (Rust 1.88 or newer), from the repository or a checkout:
 
 ```sh
-cargo install --git https://github.com/smolkov/sprcmtrd --locked
-cargo install --path . --locked
+cargo install --git https://github.com/smolkov/sprcmtrd --locked sprcmtrd
+cargo install --path crates/sprcmtrd --locked
 ```
 
 or build and run from the repository:
@@ -1009,7 +1009,7 @@ CLI commands log warnings to stderr. The TUI never logs to the screen: with
 ```sh
 cargo test            # unit, TUI render and CLI integration tests
 cargo clippy --all-targets -- -D warnings
-cargo fmt --check     # rustfmt.toml: max_width = 120
+cargo fmt --all --check     # rustfmt.toml: max_width = 120
 ```
 
 GitHub Actions run these on every push to `main` and every pull request
@@ -1018,7 +1018,8 @@ Windows, and a build with the minimum Rust version.
 
 ### Releasing
 
-1. Set the new version in `Cargo.toml` on a branch (`release-0.2.0`), open a
+1. Set the new version in `Cargo.toml` (twice: the workspace and its
+   `sprcmtrd-core` dependency) on a branch (`release-0.2.0`), open a
    pull request and merge it.
 2. Tag `main` and push: `git tag -a v0.2.0 -m "sprcmtrd 0.2.0" && git push origin v0.2.0`
 3. Approve the deployment: the `Publish release` job of the run waits in
@@ -1026,18 +1027,21 @@ Windows, and a build with the minimum Rust version.
    approval covers the GitHub release and crates.io.
 
 `.github/workflows/release.yml` checks that the tag matches the `Cargo.toml`
-version and is on `main`, runs the tests, `cargo publish --dry-run` and
+version and is on `main`, runs the tests, `cargo package` and
 `cargo deny`, builds the binaries for all platforms and publishes a GitHub
 release with the archives (binary, README, licenses), Debian packages for the
 Linux targets, `SHA256SUMS`, build provenance attestations and generated
-release notes. Then it publishes the same commit on crates.io. A version
-already on crates.io is left as it is, so a failed run can be re-run.
+release notes. Then it publishes both crates of the same commit on crates.io,
+`sprcmtrd-core` first. A version already on crates.io is left as it is,
+so a failed run can be re-run.
 
 crates.io uses Trusted Publishing: the job gets a short-lived token from
 crates.io for this run, and no crates.io token is stored anywhere. One-time
-setup by the crate owner on crates.io: sprcmtrd → Settings → Trusted
+setup by the crate owner on crates.io, for each crate: Settings → Trusted
 Publishing → GitHub, repository `smolkov/sprcmtrd`, workflow `release.yml`,
-environment `release`.
+environment `release`. This can't create a new crate: its first version is
+published by hand from the merged release commit, before the tag is pushed
+(`cargo publish --locked -p sprcmtrd-core`).
 
 Supply chain of a release:
 
@@ -1051,15 +1055,17 @@ Supply chain of a release:
   sources; settings in `deny.toml`) on dependency changes, weekly and in every
   release; an unmaintained, vulnerable or yanked crate fails it.
 
-Packaging settings live in `Cargo.toml`: the release profile (LTO, one codegen
-unit, stripped symbols), the crate metadata for crates.io (`include` keeps CI,
-sandbox, notes and your own recordings in `tests/data` out of the package: it
+Packaging settings: the root `Cargo.toml` has the version and the release
+profile (LTO, one codegen unit, stripped symbols; a build from crates.io doesn't
+get it). `crates/sprcmtrd/Cargo.toml` has the metadata for crates.io (`include`
+keeps CI, sandbox, notes and your own recordings in `tests/data` out of the package: it
 lists the sample recordings by name, so add a new sample there; check with
-`cargo package --list`), and
+`cargo package --list -p sprcmtrd`), and
 `[package.metadata.deb]` for `cargo deb` (binary, README, licenses and the
 completion stubs from `packaging/completions/`). The release workflow
-publishes on crates.io; by hand (if the workflow can't): `cargo publish
---dry-run --locked`, then `cargo publish --locked` with a crates.io token.
+publishes on crates.io; by hand (if the workflow can't): `cargo package
+--workspace --locked`, then `cargo publish --locked -p sprcmtrd-core` and
+`-p sprcmtrd` with a crates.io token.
 
 ### GitLab
 
@@ -1082,20 +1088,24 @@ them.
 The GitLab release needs the package registry enabled for the project
 (Settings → General → Visibility → Package registry).
 
-| Path                       | Content                                                              |
-|----------------------------|----------------------------------------------------------------------|
-| `src/comtrade/`            | COMTRADE library: reading, writing, export, validation, discovery    |
-| `src/analysis/`            | Signal analysis: statistics, events, phasors, symmetrical components |
-| `src/command/`             | The commands (`info`, `list`, `view`, `stats`, …)                    |
-| `src/tui/`                 | TUI: state (`app.rs`), keys, file picker, recording view, widgets    |
-| `src/format/`, `src/term/` | Shared by commands and TUI: text formatting, terminal output         |
-| `tests/data/`              | Synthetic sample recordings (all revisions and formats)              |
-| `spec.md`                  | Specification                                                        |
+| Path                        | Content                                                              |
+|-----------------------------|----------------------------------------------------------------------|
+| `crates/sprcmtrd-core/src/` | The library, for every interface                                     |
+| `… comtrade/`               | COMTRADE files: reading, writing, export, validation, discovery      |
+| `… analysis/`               | Signal analysis: statistics, events, phasors, symmetrical components |
+| `… format/`                 | Text formatting: numbers, times, tables                              |
+| `crates/sprcmtrd/src/`      | The program: command line and TUI                                    |
+| `… command/`                | The commands (`info`, `list`, `view`, `stats`, …)                    |
+| `… tui/`                    | TUI: state (`app.rs`), keys, file picker, recording view, widgets    |
+| `… term/`                   | Terminal output shared by commands and TUI                           |
+| `crates/sprcmtrd/tests/data/` | Synthetic sample recordings (all revisions and formats)            |
+| `spec.md`                   | Specification                                                        |
 
-The `comtrade` module does not depend on the command or TUI code and could be
-used as a library on its own.
+The project is a Cargo workspace of two crates. `sprcmtrd-core` has no user
+interface and knows nothing about the program, so other interfaces can use it.
 
-The recordings in `tests/data/` are synthetic and generated for testing; they
+The recordings in `crates/sprcmtrd/tests/data/` are synthetic and generated for
+testing; they
 are not real disturbance records.
 
 ## License

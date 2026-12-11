@@ -1,7 +1,6 @@
 //! COMTRADE (IEEE C37.111) recordings: configuration, sample data and file discovery.
 //!
-//! This module is a plain synchronous library and does not depend on the
-//! command line or TUI parts of the application.
+//! A plain synchronous library: it uses no other module but [`crate::error`].
 
 pub mod cff;
 pub mod cfg;
@@ -599,7 +598,11 @@ mod tests {
 
     #[test]
     fn names_and_absolute_times() {
-        let c = Comtrade::open(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/fault_1999.cfg")).unwrap();
+        let c = Comtrade::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../sprcmtrd/tests/data/fault_1999.cfg"
+        ))
+        .unwrap();
         assert!(c.name().ends_with("fault_1999.cfg"), "{}", c.name());
         let trigger = c.config.trigger_time;
         assert_eq!(c.absolute_time(0.0), trigger);

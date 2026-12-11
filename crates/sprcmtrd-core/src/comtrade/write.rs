@@ -374,7 +374,7 @@ mod tests {
     fn load(name: &str) -> Comtrade {
         Comtrade::open(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/data")
+                .join("../sprcmtrd/tests/data")
                 .join(name),
         )
         .unwrap()

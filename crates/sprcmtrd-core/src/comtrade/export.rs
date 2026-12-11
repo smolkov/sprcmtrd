@@ -253,7 +253,11 @@ mod tests {
 
     #[test]
     fn rows_stay_within_the_recording() {
-        let c = Comtrade::open(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/old_1991.cfg")).unwrap();
+        let c = Comtrade::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../sprcmtrd/tests/data/old_1991.cfg"
+        ))
+        .unwrap();
         let mut e = Export::new(&c);
         assert_eq!(e.len(), 100);
         e.samples = 90..500;

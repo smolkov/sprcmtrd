@@ -31,5 +31,5 @@ It has two faces:
 ## About this book
 
 The book describes version 1.1.0. Example outputs come from the
-synthetic sample recordings in `tests/data/` of the repository, so you can run
-every example yourself in a checkout.
+synthetic sample recordings in `tests/data/` of `crates/sprcmtrd/`, so you can
+run every example yourself in that directory of a checkout.

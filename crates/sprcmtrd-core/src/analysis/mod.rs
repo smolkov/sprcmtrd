@@ -4,7 +4,7 @@
 //! fault location.
 //!
 //! Builds on [`crate::comtrade`] (channels, sample times) and is used by the
-//! commands; it does not depend on the command line or the TUI. Results are
+//! commands and the TUI. Results are
 //! rounded to 12 significant digits where float noise would show.
 
 pub mod compare;
