@@ -2,8 +2,8 @@
 
 use crate::args::{GlobalOpts, ThemeChoice};
 use crate::config::AppConfig;
-use crate::term::ThemeKind;
-use crate::term::themes::Catalog;
+use crate::term;
+use crate::theme::{Catalog, ThemeKind};
 
 /// Settings shared by the commands and the TUI: global command line options
 /// and the configuration file.
@@ -40,7 +40,7 @@ impl Context {
     /// Name of the theme to use: `auto` resolved to `dark` or `light`.
     pub fn theme_name(&self) -> String {
         match self.theme() {
-            ThemeChoice::Auto => ThemeKind::detect().name().to_owned(),
+            ThemeChoice::Auto => term::background().name().to_owned(),
             ThemeChoice::Named(name) => name,
         }
     }
@@ -57,7 +57,7 @@ impl Context {
     pub fn theme_kind(&self) -> ThemeKind {
         self.themes().load(&self.theme_name()).map_or_else(
             |e| {
-                tracing::warn!("{e:#}");
+                tracing::warn!("{e}");
                 ThemeKind::Dark
             },
             |t| t.kind,

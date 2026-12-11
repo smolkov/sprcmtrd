@@ -1,7 +1,8 @@
 # Agent information file
 
 Guidance for coding agents working on `sprcmtrd`, a terminal viewer for
-COMTRADE (IEEE C37.111) recordings: CLI commands plus a ratatui TUI.
+COMTRADE (IEEE C37.111) recordings: CLI commands plus a ratatui TUI, and a
+desktop viewer with egui.
 
 - `spec.md` is the source of truth for behaviour. The user edits it directly;
   re-read it before starting a task ("reload spec"), implement what it says, and
@@ -34,6 +35,11 @@ cargo fmt --all --check                              # rustfmt.toml: max_width =
 cargo clippy --locked --all-targets -- -D warnings  # no warnings allowed
 cargo test --locked                                 # unit, TUI render, CLI tests
 cargo +1.88 check --locked --all-targets            # minimum supported Rust
+cargo check --locked -p sprcmtrd-core --target wasm32-unknown-unknown
+# The desktop viewer is not a default member:
+cargo clippy --locked -p sprcmtrd-egui --all-targets -- -D warnings
+cargo test --locked -p sprcmtrd-egui
+cargo +1.95 check --locked -p sprcmtrd-egui --all-targets
 ```
 
 - Run `cargo fmt --all` after edits; CI fails on unformatted code.
@@ -52,9 +58,11 @@ src/comtrade/   cfg.rs, dat.rs, cff.rs, check.rs, discover.rs, search.rs, export
 src/analysis/   signal analysis: phasor.rs (Window, DFT), sequence.rs, complex.rs, compare.rs, stats.rs, events.rs, fault.rs, dc_offset.rs, locate.rs, trend.rs, harmonics.rs, impedance.rs, power.rs, rms.rs
 src/format/     text formatting: si, time, rate, bytes, table, key_values, summary
 src/select.rs   channels, windows, V/I groups by user input; select::Error
-src/view/       viewer state, drawn by the TUI: recording.rs (channels, zoom, cursor),
+src/view/       viewer state, drawn by the interfaces: viewer.rs (Viewer: view, side, orders …),
+                recording.rs (channels, zoom, cursor), phasors.rs (at the cursor),
                 plot.rs (PlotView, lines to draw), picker.rs (file picker entries, scan),
                 query.rs (search text of the file picker)
+src/theme/      color themes of all interfaces: *.toml, Catalog, ThemeSpec, Color, ThemeKind
 src/error.rs    comtrade::Error
 tests/          layering.rs (allowed dependencies and module layers)
 
@@ -66,10 +74,15 @@ src/args.rs     clap definitions      src/config.rs   config.toml load/save
 src/context.rs  Context (global options, config) for commands and TUI
 src/complete.rs dynamic shell completion of recordings (COMPLETE=<shell> sprcmtrd)
 src/term/       terminal output: Spinner, LiveTable, Palette colors (only on a terminal, never color
-                alone), ThemeKind (light / dark), themes/ (theme files, Catalog), fit,
-                terminal_width
+                alone), background, fit, terminal_width
 src/logging.rs  tracing setup
 tests/cli.rs    CLI integration tests  tests/data/     sample recordings
+
+crates/sprcmtrd-egui/     the desktop viewer (egui; Rust 1.95, not on crates.io)
+src/app.rs      App: toolbar, status line, what keys do    src/keys.rs   its keys (BINDINGS)
+src/plot.rs     rows, strips, time axis, mouse, line cache src/impedance.rs  R-X diagrams
+src/picker.rs   file picker     src/windows.rs  info, phasors, themes, help
+src/load.rs     loading and scanning in threads            src/style.rs  colors from the themes
 ```
 
 - **Layering:** `sprcmtrd-core` has no UI, async or command line dependency,
@@ -79,6 +92,7 @@ tests/cli.rs    CLI integration tests  tests/data/     sample recordings
   `sprcmtrd`, `command` (CLI) and `tui` never use each other; what they share
   goes into the library, `term` or `context`, and `main.rs` picks the side.
   The library is re-exported, so `crate::comtrade::…` works in `sprcmtrd`.
+  `sprcmtrd-egui` uses the library only, never `sprcmtrd`.
   `tests/layering.rs` of each crate fails when a layer uses what it must not.
 - **Async:** only the TUI event loop uses Tokio. Blocking work (loading a `.dat`,
   directory scans) runs in `spawn_blocking` and reports back through
@@ -105,7 +119,7 @@ tests/cli.rs    CLI integration tests  tests/data/     sample recordings
 - No `unwrap()` on user input or I/O outside tests; `expect("reason")` only for
   real invariants.
 - Theme colors and modifiers come from `tui/theme.rs` roles, filled from the
-  theme files (`term/themes/*.toml`); never hard-code a color or a theme
+  theme files (`theme/*.toml` in core); never hard-code a color or a theme
   modifier in a widget, and draw blocks with `theme.block()` /
   `theme.title()`. `dark` and `light` stay on the 16 ANSI colors (only
   `plot_shades` use 256 colors) so the terminal scheme applies. Everything
@@ -125,6 +139,8 @@ tests/cli.rs    CLI integration tests  tests/data/     sample recordings
   non-existent or temp path.
 - Tests run on Linux, macOS and Windows in CI: build expected paths with
   `Path::join(...).display()`, never hard-code `/` in displayed paths.
+- The window is tested without a screen with `egui_kittest`
+  (`sprcmtrd-egui/src/app/tests.rs`): keys, mouse, widgets by their label.
 - For TUI changes, also check a real terminal: run the binary in `tmux`
   (`tmux new-session -d -s t -x 110 -y 30 "./target/debug/sprcmtrd crates/sprcmtrd/tests/data"`,
   `tmux send-keys`, `tmux capture-pane -p`; `-e` shows colors). Send `Esc` and the
@@ -180,9 +196,9 @@ host's podman uses `vfs` storage on a nearly full disk.
    `git tag -a vX.Y.Z -m "sprcmtrd X.Y.Z" && git push origin vX.Y.Z && git push gitlab main vX.Y.Z`.
    Usually the user does this.
 3. GitHub (`.github/workflows/release.yml`) checks the tag (matches
-   `Cargo.toml`, on `main`), tests, `cargo package --workspace`, `cargo deny`;
+   `Cargo.toml`, on `main`), tests, `cargo package` of both published crates, `cargo deny`;
    builds Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows MSVC
-   (archives with binary, README, licenses), Debian packages for both Linux
+   (archives of `sprcmtrd` and `sprcmtrd-egui` with binary, README, licenses), Debian packages for both Linux
    targets (`cargo deb`); after the approval of the environment `release` it
    publishes a release with `SHA256SUMS`, then the crates on crates.io,
    `sprcmtrd-core` first (Trusted Publishing, no token; skipped when the version
@@ -199,7 +215,7 @@ Packaging settings are in `crates/sprcmtrd/Cargo.toml` (license `MIT OR Apache-2
 release profile); completion stubs for the
 `.deb` are in `crates/sprcmtrd/packaging/completions/`. The release workflow publishes on
 crates.io; `cargo publish` by hand only if the workflow can't, from the tagged
-commit, after `cargo package --workspace --locked`, the library first. `cargo deny` fails on yanked
+commit, after `cargo package -p sprcmtrd-core -p sprcmtrd --locked`, the library first. `cargo deny` fails on yanked
 crates (`yanked = "deny"`), so update them before a release.
 
 The tag must match `Cargo.toml` or both release pipelines stop. Test changes to

@@ -879,7 +879,7 @@ completion of `clap_complete`, feature `unstable-dynamic`).
 
 ### `themes` command
 
-- `sprcmtrd themes` lists every theme (`term::themes::Catalog::entries`):
+- `sprcmtrd themes` lists every theme (`theme::Catalog::entries`):
   `NAME  KIND  SOURCE` (`built-in` or the user file). A file that doesn't load
   shows `invalid` as kind and its error on stderr; the exit code stays 0.
 - `sprcmtrd themes --print <name>` writes the theme with every entry
@@ -928,6 +928,11 @@ crates/sprcmtrd-core/  the library: no user interface
       plot.rs          the views (PlotView), lines and values to draw in them
       picker.rs        file picker entries, their filter and directory scan
       query.rs         search text of the file picker: words, fields, comparing
+      viewer.rs        Viewer: recording, view, side, orders, grouping, and the rules on them
+      phasors.rs       phasors, symmetrical components and harmonics at the cursor
+    theme/             color themes of the interfaces
+      mod.rs           theme files: built-in *.toml, user themes, Catalog, ThemeSpec
+      color.rs         Color (ANSI, indexed, RGB), Modifier, ThemeKind
 crates/sprcmtrd/       the program: command line and TUI
   src/
     main.rs            entry point: parse args, set up logging, dispatch
@@ -938,9 +943,7 @@ crates/sprcmtrd/       the program: command line and TUI
     logging.rs          logging setup (env_logger, log levels)
     context.rs         Context: global options and configuration (commands, TUI)
     term/              terminal output shared by the commands and the TUI
-      mod.rs           terminal_width, fit
-      theme.rs         light / dark background (ThemeKind)
-      themes/          theme files: built-in *.toml, user themes, Catalog, ThemeSpec
+      mod.rs           terminal_width, fit, background (light / dark), truecolor
       spinner.rs       progress line on stderr (list, check)
       table.rs         table printed row by row (list)
       style.rs         colors (Palette: check)
@@ -985,11 +988,24 @@ crates/sprcmtrd/       the program: command line and TUI
   tests/
     data/              sample COMTRADE files (each revision and format)
     cli.rs             integration tests for commands
+crates/sprcmtrd-egui/  the desktop viewer
+  src/
+    main.rs            options, configuration, opens the window
+    app.rs             App: toolbar, status line, what the keys do
+    keys.rs            the keys (help and tooltips are made from them)
+    load.rs            loading and directory scans in threads
+    sidebar.rs         channel list
+    plot.rs            rows, binary strips, time axis, mouse
+    impedance.rs       R-X diagrams
+    picker.rs          file picker
+    windows.rs         info, phasors, themes, help
+    style.rs           colors from the themes
 ```
 
 The project is a Cargo workspace. `sprcmtrd-core` is the library of every
-interface, the command line and TUI today, GUIs later (each its own crate that
-depends on the library and never on another interface). It is plain and
+interface: the command line and TUI in `sprcmtrd`, the window in
+`sprcmtrd-egui` (each its own crate that depends on the library and never on
+another interface). It is plain and
 synchronous: no user interface, async runtime or command line parsing, and it
 prints nothing. It builds for `wasm32-unknown-unknown`. It is published with
 `sprcmtrd` in the same version; its API may change in any release.
@@ -998,7 +1014,8 @@ Layering rule: in the library, `comtrade` knows nothing about the other
 modules. `analysis` and `format` build on `comtrade` only; signal analysis
 logic lives there and the interfaces only show its results. `select` (channels,
 windows, groups) builds on these, and so does `view`, the state of a viewer:
-the TUI draws what it gives, reduced to as many columns as it has. Errors of
+the interfaces draw what it gives, reduced to as many columns as they have.
+`theme` stands alone. Errors of
 the library don't name options or keys: each
 interface adds how to put it right.
 
@@ -1407,11 +1424,11 @@ Layout (centered, 75 % × 85 %, title shows the configuration file path):
 ### Theme
 
 - A theme is a TOML file. The built-in ones are compiled in from
-  `src/term/themes/*.toml`: `dark`, `light` (the 16 ANSI colors, so they follow
+  `src/theme/*.toml` of `sprcmtrd-core`: `dark`, `light` (the 16 ANSI colors, so they follow
   the terminal's color scheme; `plot_shades` use the 256-color palette),
   `atom-one-dark`, `nord`, `nord-night` (Nord on `#1b1e25`), `solarized-dark`
   and `tokyonight` (night variant), the latter with RGB colors, rounded borders
-  and italic muted text. `term::themes` (shared with the `themes` command, the
+  and italic muted text. `sprcmtrd_core::theme` (shared with the desktop viewer, the `themes` command, the
   command output colors and completion) reads them; `tui::theme::Theme` holds
   the roles.
 - User themes: `<name>.toml` in `themes/` next to the configuration file
@@ -1439,6 +1456,40 @@ Layout (centered, 75 % × 85 %, title shows the configuration file path):
 - The font itself is the terminal's; themes set only modifiers and borders.
 - Channel colors follow standard phase colors where the phase field is known
   (A/B/C/N), otherwise the palette in order.
+
+## Desktop viewer
+
+`sprcmtrd-egui [PATH]` shows in a window what the TUI shows, with the mouse
+(egui). `PATH` is a recording or a directory, which opens the file picker;
+without it the current directory. `--theme` and `--secondary` as in
+`sprcmtrd`. A path that can't be opened shows in the status line; the window
+still opens.
+
+- **Layout:** toolbar, channel list with checkboxes, plots, status line. A button
+  that can't be used is off and its tooltip says why. Info, phasors, themes
+  and help are windows that can stay open; the phasors follow the cursor.
+- **Plots:** a row per analog channel or group, then the binary strips; the
+  time axis stays at the bottom. Rows share the height, or scroll when they
+  don't fit. Rows out of view are not computed, and lines only again when the
+  time window or what is shown changes.
+- **Mouse** over the plots and the time axis: click and drag move the cursor,
+  `Ctrl` + wheel zooms around the pointer, `Shift` + wheel or drag pans,
+  a double click shows the whole recording, the wheel scrolls. A file dropped
+  on the window opens.
+- **Keys:** the defaults of the TUI (see [Key bindings](#key-bindings)); `[keys]`
+  of `config.toml` is not used. `q` and `Esc` close the window opened last, `q`
+  quits when none is open. `Tab` chooses whether up and down select channels or
+  zoom.
+- **File picker:** the search, order and highlights of the TUI's.
+- **Themes:** the same, also the user's, without modifiers and border lines.
+  Terminal colors (ANSI names, indexes) have fixed RGB values, `reset` is the
+  default of the `kind`. `auto` follows the system. `theme` is read from
+  `config.toml`, which the window never writes: a theme chosen there
+  lasts for the session.
+- **Loading and scanning** run in threads; a newer request replaces a running
+  one. Messages stay in the status line for 5 s.
+- Needs Rust 1.95 and OpenGL. No screen reader support (the libraries for it
+  are unmaintained). Not on crates.io.
 
 ## Command module
 
@@ -1478,6 +1529,9 @@ user themes are in `~/.config/sprcmtrd/themes/`.
 | `memmap2`             | large `.dat` files (optional)|
 | `tracing`, `tracing-subscriber` | logging to file (never to the TUI screen) |
 | `textplots`              | plotting in the terminal       |
+| `toml`                | themes (library), configuration |
+| `eframe` (no default features), `egui_plot` | desktop viewer: window, plots; without `accesskit`, its dependencies are unmaintained |
+| `egui_kittest`        | tests of the desktop viewer    |
 
 ## Testing
 
@@ -1488,6 +1542,8 @@ user themes are in `~/.config/sprcmtrd/themes/`.
 - Integration tests for `info`, `list`, `view` with `assert_cmd` and snapshot
   tests (`insta`) of the output.
 - TUI rendering tests with ratatui `TestBackend` and snapshot tests of the buffer.
+- The desktop viewer is driven with keys and the mouse without a screen
+  (`egui_kittest`).
 - Performance check: open a 100 MB `BINARY` file and show the first frame in < 2 s.
 
 ## Milestones

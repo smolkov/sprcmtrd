@@ -15,7 +15,7 @@ use clap_complete::engine::CompletionCandidate;
 
 use crate::comtrade::discover::{self, Visit};
 use crate::config::AppConfig;
-use crate::term::themes::Catalog;
+use crate::theme::Catalog;
 
 /// Most recordings offered at once; a shell can't show more usefully.
 const MAX_RECORDINGS: usize = 500;

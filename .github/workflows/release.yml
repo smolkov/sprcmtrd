@@ -46,9 +46,11 @@ jobs:
       # No caches in release runs: a poisoned cache would end up in the
       # published binaries.
       - run: cargo test --locked
+      - run: cargo test --locked -p sprcmtrd-egui
       # The crates as crates.io will get them: packaged and built. Together,
       # because sprcmtrd alone needs its sprcmtrd-core to be on crates.io.
-      - run: cargo package --workspace --locked
+      # sprcmtrd-egui isn't published there.
+      - run: cargo package -p sprcmtrd-core -p sprcmtrd --locked
       # Advisories, yanked crates, licenses of the sources (as deny.yml).
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
@@ -77,19 +79,24 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
+      # By itself, so its dependencies don't change the features of the others.
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p sprcmtrd-egui
       - name: Package
         shell: bash
         run: |
-          name="sprcmtrd-${GITHUB_REF_NAME}-${{ matrix.target }}"
-          mkdir "$name" out
-          cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cp "target/${{ matrix.target }}/release/sprcmtrd.exe" "$name/"
-            7z a "out/$name.zip" "$name" > /dev/null
-          else
-            cp "target/${{ matrix.target }}/release/sprcmtrd" "$name/"
-            tar czf "out/$name.tar.gz" "$name"
-          fi
+          mkdir out
+          for program in sprcmtrd sprcmtrd-egui; do
+            name="$program-${GITHUB_REF_NAME}-${{ matrix.target }}"
+            mkdir "$name"
+            cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              cp "target/${{ matrix.target }}/release/$program.exe" "$name/"
+              7z a "out/$name.zip" "$name" > /dev/null
+            else
+              cp "target/${{ matrix.target }}/release/$program" "$name/"
+              tar czf "out/$name.tar.gz" "$name"
+            fi
+          done
       # Debian packages for the Linux targets (settings in crates/sprcmtrd/Cargo.toml).
       - if: runner.os == 'Linux'
         uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13

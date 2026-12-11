@@ -5,15 +5,14 @@
 mod spinner;
 mod style;
 mod table;
-mod theme;
-pub mod themes;
 
 use std::io::{IsTerminal, Write};
+
+use crate::theme::ThemeKind;
 
 pub use spinner::Spinner;
 pub use style::{Palette, Role};
 pub use table::LiveTable;
-pub use theme::ThemeKind;
 
 /// Writes to stdout and flushes, returning the I/O error instead of
 /// panicking like `print!`: when the reader has gone (`| head`) it is a
@@ -50,6 +49,23 @@ pub fn terminal_width() -> Option<usize> {
         return None;
     }
     crossterm::terminal::size().ok().map(|(w, _)| w as usize)
+}
+
+/// The background reported by the `COLORFGBG` variable many terminals set
+/// (`"15;0"` = light text on dark background), dark when unknown.
+pub fn background() -> ThemeKind {
+    let bg = std::env::var("COLORFGBG")
+        .ok()
+        .and_then(|v| v.rsplit(';').next().and_then(|b| b.parse::<u8>().ok()));
+    match bg {
+        Some(7 | 15) => ThemeKind::Light,
+        _ => ThemeKind::Dark,
+    }
+}
+
+/// `true` when the terminal says it shows 24-bit colors (`COLORTERM`).
+pub fn truecolor() -> bool {
+    std::env::var("COLORTERM").is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "truecolor" | "24bit"))
 }
 
 /// Shortens `s` to `width` characters with `…`, cutting its start when

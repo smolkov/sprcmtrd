@@ -8,17 +8,17 @@ use std::path::Path;
 
 /// Top-level modules each layer may use (besides itself).
 const ALLOWED: &[(&str, &[&str])] = &[
-    ("term", &["args"]),
+    ("term", &["args", "theme"]),
     (
         "command",
         &[
-            "analysis", "args", "complete", "comtrade", "context", "format", "select", "term",
+            "analysis", "args", "complete", "comtrade", "context", "format", "select", "term", "theme",
         ],
     ),
     (
         "tui",
         &[
-            "analysis", "args", "comtrade", "config", "context", "format", "term", "view",
+            "analysis", "args", "comtrade", "config", "context", "format", "term", "theme", "view",
         ],
     ),
 ];

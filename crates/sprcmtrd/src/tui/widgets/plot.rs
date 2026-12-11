@@ -11,14 +11,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::canvas::{Canvas, Line as CanvasLine, Points};
 use ratatui::widgets::{Block, Paragraph};
 
-use super::time_axis::{self, column_of, cursor_label};
+use super::time_axis::{self, column_of};
 use crate::analysis::rms::Dc;
 use crate::comtrade::Cell;
 use crate::format::{si, time};
 use crate::tui::app::{App, Focus, view_action};
 use crate::tui::keys::Action;
 use crate::view::plot::{group_name, trace_label};
-use crate::view::{PlotView, Recording, Trace, TraceOptions};
+use crate::view::viewer::AnalogRow;
+use crate::view::{PlotView, Recording, Trace};
 
 /// Width of the label column left of each plot.
 const GUTTER: u16 = 16;
@@ -43,7 +44,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
 
     let (t0, t1) = rec.view;
     let span = t1 - t0;
-    let right = format!(" cursor {} · window {} ", cursor_label(app, rec), time(span, span));
+    let right = format!(" cursor {} · window {} ", app.cursor_label(rec), time(span, span));
     let room = (area.width as usize).saturating_sub(right.chars().count() + 2);
     // Built late: the title shows the scroll position once it is known. The
     // harmonics view lists the orders, the shown ones in brackets, or only
@@ -101,22 +102,16 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         return;
     }
 
-    // Analog rows: a channel, and in the harmonics view one row per shown order.
-    let orders = match app.plot_view {
-        PlotView::Harmonics => app.shown_orders().into_iter().map(Some).collect(),
-        _ => vec![None],
-    };
-    let analog: Vec<(Vec<usize>, Option<usize>)> = rec
-        .analog_rows(app.grouped)
-        .into_iter()
-        .flat_map(|members| orders.iter().map(move |&h| (members.clone(), h)))
-        .collect();
+    let analog = app.analog_rows();
     let binary: Vec<usize> = (0..rec.visible_binary.len())
         .filter(|&i| rec.visible_binary[i])
         .collect();
     if analog.is_empty() && binary.is_empty() {
         f.render_widget(block(""), area);
-        let msg = if orders.is_empty() && rec.visible_analog.iter().any(|&v| v) {
+        let msg = if app.plot_view == PlotView::Harmonics
+            && app.shown_orders().is_empty()
+            && rec.visible_analog.iter().any(|&v| v)
+        {
             "No harmonic orders shown. Press 1 … 9 to show an order.".to_owned()
         } else {
             let key = app.keymap.label(Action::ToggleChannel);
@@ -133,7 +128,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         .get()
         .then(|| shown_position(rec, &analog, app.selected))
         .flatten();
-    let mins: Vec<u16> = analog.iter().map(|(members, _)| min_height(members.len())).collect();
+    let mins: Vec<u16> = analog.iter().map(|r| min_height(r.members.len())).collect();
     let layout = layout(rows, &mins, binary.len(), app.plot_scroll.get(), keep);
     app.plot_scroll.set(layout.offset);
     app.plot_page.set(layout.rows.len());
@@ -155,11 +150,11 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
             height,
         };
         let item = layout.offset + k;
-        if let Some((members, order)) = analog.get(item) {
+        if let Some(channels) = analog.get(item) {
             // Shade by row position, so shades don't swap while scrolling.
-            let selected = members.contains(&app.selected);
+            let selected = channels.members.contains(&app.selected);
             let style = (theme.plot_background(item), selected);
-            analog_plot(f, row, app, rec, (members, *order), style);
+            analog_plot(f, row, app, rec, channels, style);
         } else {
             let b = binary[item - analog.len()];
             let selected = app.selected == rec.visible_analog.len() + b;
@@ -346,10 +341,10 @@ fn view_tabs(app: &App, rec: Option<&Recording>, level: TabLevel) -> Vec<Span<'s
 /// Row of channel `selected` (analog first, then binary) among the shown
 /// rows (`analog` rows, then the shown binary channels), if it is shown: its
 /// first row in the harmonics view, its group's row when grouped.
-fn shown_position(rec: &Recording, analog: &[(Vec<usize>, Option<usize>)], selected: usize) -> Option<usize> {
+fn shown_position(rec: &Recording, analog: &[AnalogRow], selected: usize) -> Option<usize> {
     let na = rec.visible_analog.len();
     if selected < na {
-        return analog.iter().position(|(members, _)| members.contains(&selected));
+        return analog.iter().position(|r| r.members.contains(&selected));
     }
     let b = selected - na;
     rec.visible_binary
@@ -495,7 +490,7 @@ fn analog_plot(
     area: Rect,
     app: &App,
     rec: &Recording,
-    (members, order): (&[usize], Option<usize>),
+    AnalogRow { members, order }: &AnalogRow,
     (background, selected): (Color, bool),
 ) {
     let theme = &app.theme;
@@ -517,13 +512,7 @@ fn analog_plot(
         .zip(&infos)
         .map(|(&i, info)| theme.channel(&info.phase, i))
         .collect();
-    let options = TraceOptions {
-        view: app.plot_view,
-        rms_dc: app.rms_dc,
-        order: order.unwrap_or(1),
-        side: app.side,
-        columns,
-    };
+    let options = app.trace_options(*order, columns);
     let traces: Vec<Trace> = members
         .iter()
         .map(|&i| rec.trace(i, &options).expect("visible channel exists"))

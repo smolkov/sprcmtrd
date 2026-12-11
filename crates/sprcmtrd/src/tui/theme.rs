@@ -1,12 +1,28 @@
 //! The TUI's colors and text styles by role, from a theme file
-//! ([`crate::term::themes`]): the built-in `dark` and `light` use the 16 ANSI
+//! ([`crate::theme`]): the built-in `dark` and `light` use the 16 ANSI
 //! colors, so they follow the terminal's color scheme; the others use RGB.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, BorderType};
 
-use crate::term::ThemeKind;
-use crate::term::themes::{Border, Catalog, Styles, ThemeSpec};
+use crate::theme::{self, Ansi, Border, Catalog, ThemeKind, ThemeSpec};
+
+/// Text modifiers of the roles.
+#[derive(Debug, Clone, Copy)]
+pub struct Styles {
+    /// Title of the focused block.
+    pub title: Modifier,
+    /// Highlights.
+    pub accent: Modifier,
+    /// Selected item.
+    pub selection: Modifier,
+    /// Warnings.
+    pub warning: Modifier,
+    /// Errors.
+    pub error: Modifier,
+    /// Less important text.
+    pub muted: Modifier,
+}
 
 /// Named colors for all TUI elements.
 #[derive(Debug, Clone)]
@@ -57,20 +73,27 @@ impl Theme {
         let c = spec.colors;
         Self {
             kind: spec.kind,
-            background: c.background,
-            text: c.text,
-            muted: c.muted,
-            border: c.border,
-            accent: c.accent,
-            selection: c.selection,
-            plot_shades: c.plot_shades,
-            warning: c.warning,
-            error: c.error,
-            trigger: c.trigger,
-            cursor: c.cursor,
-            phase: c.phase,
-            palette: c.palette,
-            styles: spec.styles,
+            background: color(c.background),
+            text: color(c.text),
+            muted: color(c.muted),
+            border: color(c.border),
+            accent: color(c.accent),
+            selection: color(c.selection),
+            plot_shades: c.plot_shades.map(color),
+            warning: color(c.warning),
+            error: color(c.error),
+            trigger: color(c.trigger),
+            cursor: color(c.cursor),
+            phase: c.phase.map(color),
+            palette: c.palette.map(color),
+            styles: Styles {
+                title: modifier(spec.styles.title),
+                accent: modifier(spec.styles.accent),
+                selection: modifier(spec.styles.selection),
+                warning: modifier(spec.styles.warning),
+                error: modifier(spec.styles.error),
+                muted: modifier(spec.styles.muted),
+            },
             border_type: match spec.border {
                 Border::Plain => BorderType::Plain,
                 Border::Rounded => BorderType::Rounded,
@@ -190,13 +213,50 @@ impl Theme {
 
     /// Color of a channel: by phase when known, else from the palette.
     pub fn channel(&self, phase: &str, position: usize) -> Color {
-        let p = phase.trim().to_ascii_uppercase();
-        match p.as_str() {
-            "A" | "L1" | "R" => self.phase[0],
-            "B" | "L2" | "S" => self.phase[1],
-            "C" | "L3" | "T" => self.phase[2],
-            "N" | "E" | "G" => self.phase[3],
-            _ => self.palette[position % self.palette.len()],
+        match theme::phase_index(phase) {
+            Some(p) => self.phase[p],
+            None => self.palette[position % self.palette.len()],
         }
     }
+}
+
+/// The terminal color of a theme color.
+fn color(c: theme::Color) -> Color {
+    match c {
+        theme::Color::Reset => Color::Reset,
+        theme::Color::Indexed(i) => Color::Indexed(i),
+        theme::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
+        theme::Color::Ansi(a) => match a {
+            Ansi::Black => Color::Black,
+            Ansi::Red => Color::Red,
+            Ansi::Green => Color::Green,
+            Ansi::Yellow => Color::Yellow,
+            Ansi::Blue => Color::Blue,
+            Ansi::Magenta => Color::Magenta,
+            Ansi::Cyan => Color::Cyan,
+            Ansi::Gray => Color::Gray,
+            Ansi::DarkGray => Color::DarkGray,
+            Ansi::LightRed => Color::LightRed,
+            Ansi::LightGreen => Color::LightGreen,
+            Ansi::LightYellow => Color::LightYellow,
+            Ansi::LightBlue => Color::LightBlue,
+            Ansi::LightMagenta => Color::LightMagenta,
+            Ansi::LightCyan => Color::LightCyan,
+            Ansi::White => Color::White,
+        },
+    }
+}
+
+/// The terminal's text modifiers for those of a theme.
+fn modifier(m: theme::Modifier) -> Modifier {
+    [
+        (theme::Modifier::BOLD, Modifier::BOLD),
+        (theme::Modifier::ITALIC, Modifier::ITALIC),
+        (theme::Modifier::DIM, Modifier::DIM),
+        (theme::Modifier::UNDERLINED, Modifier::UNDERLINED),
+        (theme::Modifier::REVERSED, Modifier::REVERSED),
+    ]
+    .into_iter()
+    .filter(|(theirs, _)| m.contains(*theirs))
+    .fold(Modifier::empty(), |all, (_, ours)| all | ours)
 }

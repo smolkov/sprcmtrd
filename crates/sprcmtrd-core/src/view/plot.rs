@@ -8,7 +8,7 @@ use crate::analysis::impedance::{self, Loop, LoopPoint};
 use crate::analysis::phasor::Window;
 use crate::analysis::rms::{self, Dc};
 use crate::analysis::{Complex, harmonics};
-use crate::comtrade::{AnalogInfo, Side, decimated_segments};
+use crate::comtrade::{AnalogChannel, AnalogInfo, Side, decimated_segments};
 
 /// What a viewer shows of the analog channels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +100,8 @@ pub struct Trajectories {
     pub points: [Vec<Option<Complex>>; 6],
     /// Per loop the point at the cursor.
     pub cursor: [Option<Complex>; 6],
+    /// Per loop the current below which a point is left out.
+    limits: [f64; 6],
 }
 
 /// A loop point needs at least this part of the loop's largest current in
@@ -107,62 +109,87 @@ pub struct Trajectories {
 const MIN_CURRENT: f64 = 0.05;
 
 impl Recording {
-    /// Analog channel `i` in the time window, drawn with `options`.
+    /// Analog channel `i` in the time window, drawn with `options`: its
+    /// [lines](Self::trace_lines) and its [value](Self::trace_value) at the
+    /// cursor.
     pub fn trace(&self, i: usize, options: &TraceOptions) -> Option<Trace> {
+        Some(Trace {
+            segments: self.trace_lines(i, options)?,
+            value: self.trace_value(i, options),
+        })
+    }
+
+    /// The lines of analog channel `i` in the time window. They don't depend
+    /// on the cursor.
+    pub fn trace_lines(&self, i: usize, options: &TraceOptions) -> Option<Segments> {
         let ch = self.data.analog(i)?;
-        let TraceOptions {
-            view,
-            rms_dc,
-            order,
-            side,
-            columns,
-        } = *options;
+        let TraceOptions { view, columns, .. } = *options;
         let (t0, t1) = self.view;
         // One extra sample on each side so lines reach the plot edges.
         let range = self.data.index_range(t0, t1);
         let range = range.start.saturating_sub(1)..(range.end + 1).min(self.data.len());
         let time = self.data.time();
-        let rms_of = |range| rms::sliding(ch, time, range, |k| self.rms_seconds(k), rms_dc, side);
-        let harmonic_at = |points: &[usize]| -> Vec<Option<f64>> {
-            let orders: &[usize] = if order == 1 { &[1] } else { &[1, order] };
-            harmonics::sliding(ch, time, points, |k| self.rms_seconds(k), orders, side)
-                .into_iter()
-                .map(|v| match (order, v[0], v.get(1).copied().flatten()) {
-                    (1, x, _) => x,
-                    (_, Some(f), Some(x)) if f > 0.0 => Some(x / f * 100.0),
-                    _ => None,
-                })
-                .collect()
-        };
-        let segments = match view {
+        Some(match view {
             PlotView::Harmonics => {
                 // A DFT per point: only the points drawn.
                 let points = plot_points(range, columns);
-                let values = harmonic_at(&points);
+                let values = self.harmonic_at(ch, &points, options);
                 point_segments(time, &points, &values)
             }
             PlotView::Rms => {
-                let series = rms_of(range.clone());
+                let series = self.rms_at(ch, range.clone(), options);
                 decimated_segments(time, range.clone(), (t0, t1), columns, |k| series[k - range.start])
             }
-            PlotView::Waveform | PlotView::Impedance => ch.plot_segments(time, range, (t0, t1), columns, side),
-        };
-        let value = self.data.index_at(self.cursor).and_then(|k| match view {
-            PlotView::Harmonics => harmonic_at(&[k]).first().copied().flatten(),
-            PlotView::Rms => rms_of(k..k + 1).first().copied().flatten(),
-            PlotView::Waveform | PlotView::Impedance => ch.value_on(k, side),
-        });
-        Some(Trace { segments, value })
+            PlotView::Waveform | PlotView::Impedance => ch.plot_segments(time, range, (t0, t1), columns, options.side),
+        })
+    }
+
+    /// The value of analog channel `i` at the cursor.
+    pub fn trace_value(&self, i: usize, options: &TraceOptions) -> Option<f64> {
+        let ch = self.data.analog(i)?;
+        let k = self.data.index_at(self.cursor)?;
+        match options.view {
+            PlotView::Harmonics => self.harmonic_at(ch, &[k], options).first().copied().flatten(),
+            PlotView::Rms => self.rms_at(ch, k..k + 1, options).first().copied().flatten(),
+            PlotView::Waveform | PlotView::Impedance => ch.value_on(k, options.side),
+        }
+    }
+
+    /// The sliding RMS of `ch` at the samples `range`.
+    fn rms_at(&self, ch: &AnalogChannel, range: Range<usize>, options: &TraceOptions) -> Vec<Option<f64>> {
+        let window = |k| self.rms_seconds(k);
+        rms::sliding(ch, self.data.time(), range, window, options.rms_dc, options.side)
+    }
+
+    /// The harmonic of `ch` at the samples `points`: the fundamental (RMS),
+    /// another order in % of it.
+    fn harmonic_at(&self, ch: &AnalogChannel, points: &[usize], options: &TraceOptions) -> Vec<Option<f64>> {
+        let order = options.order;
+        let orders: &[usize] = if order == 1 { &[1] } else { &[1, order] };
+        let window = |k| self.rms_seconds(k);
+        harmonics::sliding(ch, self.data.time(), points, window, orders, options.side)
+            .into_iter()
+            .map(|v| match (order, v[0], v.get(1).copied().flatten()) {
+                (1, x, _) => x,
+                (_, Some(f), Some(x)) if f > 0.0 => Some(x / f * 100.0),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The range of values to draw `traces` in, with a margin. From 0 in a
     /// `view` of magnitudes, so a steady value doesn't look
     /// like a large swing.
     pub fn value_range(&self, traces: &[Trace], view: PlotView) -> (f64, f64) {
+        self.lines_range(traces.iter().map(|t| &t.segments), view)
+    }
+
+    /// [`Self::value_range`] of lines alone.
+    pub fn lines_range<'a>(&self, lines: impl IntoIterator<Item = &'a Segments>, view: PlotView) -> (f64, f64) {
         let (t0, t1) = self.view;
-        let (lo, hi) = traces
-            .iter()
-            .flat_map(|t| t.segments.iter().flatten())
+        let (lo, hi) = lines
+            .into_iter()
+            .flat_map(|segments| segments.iter().flatten())
             .filter(|p| p.0 >= t0 && p.0 <= t1)
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
                 (lo.min(p.1), hi.max(p.1))
@@ -180,35 +207,56 @@ impl Recording {
     /// compensation, at no more than `columns` points; `None` without loops
     /// or a line frequency.
     pub fn trajectories(&self, columns: usize, side: Side) -> Option<Trajectories> {
-        let (loops, frequency) = (self.loops()?, self.line_frequency()?);
-        // One cycle at the line frequency, as the `impedance` trend measures.
-        let data = &self.data;
-        let time = data.time();
-        let samples = time
-            .last()
-            .and_then(|&last| Window::ending_at(data, last, 1.0, frequency).ok())
-            .map_or(0, |w| w.samples);
-        let measure = |points: &[usize]| {
-            impedance::trajectory(&loops, time, points, samples, frequency, Complex::default(), side)
-        };
-        let values = measure(&plot_points(data.index_range(self.view.0, self.view.1), columns));
-        let cursor = data.index_at(self.cursor).map(|k| measure(&[k])[0]);
-
+        let points = plot_points(self.data.index_range(self.view.0, self.view.1), columns);
+        let values = self.loop_points(&points, side)?;
         let limits = Loop::ALL.map(index).map(|l| {
             let currents = values.iter().filter_map(|v| v[l].map(|p| p.current.abs()));
             MIN_CURRENT * currents.fold(0.0, f64::max)
         });
-        let kept = |l: usize, p: Option<LoopPoint>| {
-            p.filter(|p| p.current.abs() >= limits[l] && limits[l] > 0.0)
-                .map(|p| p.z)
-        };
-        Some(Trajectories {
+        let mut out = Trajectories {
             points: Loop::ALL
                 .map(index)
-                .map(|l| values.iter().map(|v| kept(l, v[l])).collect()),
-            cursor: Loop::ALL.map(index).map(|l| cursor.and_then(|c| kept(l, c[l]))),
-        })
+                .map(|l| values.iter().map(|v| kept(v[l], limits[l])).collect()),
+            cursor: [None; 6],
+            limits,
+        };
+        self.move_trajectories(&mut out, side);
+        Some(out)
     }
+
+    /// Takes the points at the cursor anew, after it moved: the trajectories
+    /// stay the same.
+    pub fn move_trajectories(&self, trajectories: &mut Trajectories, side: Side) {
+        let at = self.data.index_at(self.cursor);
+        let values = at.and_then(|k| self.loop_points(&[k], side));
+        let limits = trajectories.limits;
+        trajectories.cursor = Loop::ALL.map(index).map(|l| kept(values.as_ref()?[0][l], limits[l]));
+    }
+
+    /// The loop impedances at the samples `points`, over one cycle at the
+    /// line frequency, as the `impedance` trend measures.
+    fn loop_points(&self, points: &[usize], side: Side) -> Option<Vec<[Option<LoopPoint>; 6]>> {
+        let (loops, frequency) = (self.loops()?, self.line_frequency()?);
+        let time = self.data.time();
+        let samples = time
+            .last()
+            .and_then(|&last| Window::ending_at(&self.data, last, 1.0, frequency).ok())
+            .map_or(0, |w| w.samples);
+        Some(impedance::trajectory(
+            &loops,
+            time,
+            points,
+            samples,
+            frequency,
+            Complex::default(),
+            side,
+        ))
+    }
+}
+
+/// The impedance of `p` when its current is large enough.
+fn kept(p: Option<LoopPoint>, limit: f64) -> Option<Complex> {
+    p.filter(|p| limit > 0.0 && p.current.abs() >= limit).map(|p| p.z)
 }
 
 /// Position of `l` in [`Loop::ALL`] and in [`Trajectories`].
@@ -357,6 +405,31 @@ mod tests {
         assert!(t.points.iter().all(|p| p.len() <= 50));
         assert!(t.points.iter().flatten().any(Option::is_some));
         assert!(t.cursor.iter().any(Option::is_some));
+    }
+
+    #[test]
+    fn lines_and_value_are_the_trace() {
+        let mut rec = recording();
+        rec.set_cursor(0.04);
+        for (view, order) in [(PlotView::Waveform, 1), (PlotView::Rms, 1), (PlotView::Harmonics, 3)] {
+            let o = options(view, order);
+            let trace = rec.trace(0, &o).unwrap();
+            assert_eq!(rec.trace_lines(0, &o).unwrap(), trace.segments);
+            assert_eq!(rec.trace_value(0, &o), trace.value);
+        }
+        let o = options(PlotView::Waveform, 1);
+        assert!(rec.trace_lines(999, &o).is_none() && rec.trace_value(999, &o).is_none());
+    }
+
+    #[test]
+    fn moved_trajectories_equal_new_ones() {
+        let mut rec = recording();
+        rec.view = (0.03, 0.05);
+        rec.set_cursor(0.035);
+        let mut t = rec.trajectories(50, Side::Primary).unwrap();
+        rec.set_cursor(0.045);
+        rec.move_trajectories(&mut t, Side::Primary);
+        assert_eq!(t, rec.trajectories(50, Side::Primary).unwrap());
     }
 
     #[test]

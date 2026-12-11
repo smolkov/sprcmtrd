@@ -10,7 +10,7 @@ use std::io::IsTerminal;
 
 use crossterm::style::{Color, Stylize};
 
-use super::ThemeKind;
+use crate::theme::ThemeKind;
 
 /// What a piece of text stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

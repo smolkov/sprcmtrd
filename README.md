@@ -64,6 +64,13 @@ cargo build --release
 ./target/release/sprcmtrd
 ```
 
+**Desktop viewer:** `sprcmtrd-egui` shows recordings in a window. It is in its
+own archive, `sprcmtrd-egui-vX.Y.Z-…`, or with Cargo (Rust 1.95 or newer):
+
+```sh
+cargo install --git https://github.com/smolkov/sprcmtrd --locked sprcmtrd-egui
+```
+
 ## Usage
 
 ```
@@ -934,6 +941,22 @@ immediately and are saved to the configuration file:
 - Binding row: `Enter`, then press the new key (`Esc` cancels). Keys already
   used by another action are refused. `Backspace` restores the default.
 
+## Desktop viewer
+
+`sprcmtrd-egui [PATH]` shows recordings in a window, with the views, the file
+picker, the themes and the default keys of the terminal viewer, and the mouse:
+
+| Mouse                             | Does                         |
+|-----------------------------------|------------------------------|
+| click, drag                       | moves the cursor             |
+| `Ctrl` + wheel                    | zooms around the pointer     |
+| `Shift` + wheel, `Shift` + drag   | pans                         |
+| wheel                             | scrolls the channels         |
+| double click                      | shows the whole recording    |
+| drop a file on the window         | opens it (not on Wayland)    |
+
+`?` lists the keys. Options: `--theme NAME`, `--secondary`.
+
 ## Configuration file
 
 `~/.config/sprcmtrd/config.toml` (Linux; the platform config directory
@@ -1024,6 +1047,10 @@ CLI commands log warnings to stderr. The TUI never logs to the screen: with
 cargo test            # unit, TUI render and CLI integration tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check     # rustfmt.toml: max_width = 120
+
+# The desktop viewer isn't built by default and needs Rust 1.95:
+cargo test -p sprcmtrd-egui
+cargo run -p sprcmtrd-egui -- crates/sprcmtrd/tests/data
 ```
 
 GitHub Actions run these on every push to `main` and every pull request
@@ -1043,7 +1070,8 @@ Windows, and a build with the minimum Rust version.
 `.github/workflows/release.yml` checks that the tag matches the `Cargo.toml`
 version and is on `main`, runs the tests, `cargo package` and
 `cargo deny`, builds the binaries for all platforms and publishes a GitHub
-release with the archives (binary, README, licenses), Debian packages for the
+release with the archives of `sprcmtrd` and `sprcmtrd-egui` (binary, README,
+licenses), Debian packages for the
 Linux targets, `SHA256SUMS`, build provenance attestations and generated
 release notes. Then it publishes both crates of the same commit on crates.io,
 `sprcmtrd-core` first. A version already on crates.io is left as it is,
@@ -1078,7 +1106,7 @@ lists the sample recordings by name, so add a new sample there; check with
 `[package.metadata.deb]` for `cargo deb` (binary, README, licenses and the
 completion stubs from `packaging/completions/`). The release workflow
 publishes on crates.io; by hand (if the workflow can't): `cargo package
---workspace --locked`, then `cargo publish --locked -p sprcmtrd-core` and
+-p sprcmtrd-core -p sprcmtrd --locked`, then `cargo publish --locked -p sprcmtrd-core` and
 `-p sprcmtrd` with a crates.io token.
 
 ### GitLab
@@ -1116,7 +1144,7 @@ The GitLab release needs the package registry enabled for the project
 | `crates/sprcmtrd/tests/data/` | Synthetic sample recordings (all revisions and formats)            |
 | `spec.md`                   | Specification                                                        |
 
-The project is a Cargo workspace of two crates. `sprcmtrd-core` has no user
+The project is a Cargo workspace of three crates. `sprcmtrd-core` has no user
 interface and knows nothing about the program, so other interfaces can use it.
 
 The recordings in `crates/sprcmtrd/tests/data/` are synthetic and generated for

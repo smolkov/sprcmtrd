@@ -5,7 +5,7 @@ use super::Context;
 use crate::args::ThemesArgs;
 use crate::format::table;
 use crate::term::out;
-use crate::term::themes::Source;
+use crate::theme::Source;
 
 impl ThemesArgs {
     /// Runs the `themes` command.
@@ -21,7 +21,7 @@ impl ThemesArgs {
             let kind = match catalog.load(&entry.name) {
                 Ok(t) => t.kind.name().to_owned(),
                 Err(e) => {
-                    errors.push(format!("{e:#}"));
+                    errors.push(e.to_string());
                     "invalid".to_owned()
                 }
             };

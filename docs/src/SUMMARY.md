@@ -8,6 +8,7 @@
   - [Keys](viewer/keys.md)
   - [File picker](viewer/file-picker.md)
   - [Configuration](viewer/configuration.md)
+- [Desktop viewer](desktop.md)
 - [Commands](commands/index.md)
   - [info](commands/info.md)
   - [list](commands/list.md)
