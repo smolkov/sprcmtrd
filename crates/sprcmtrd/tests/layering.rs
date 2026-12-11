@@ -11,7 +11,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("term", &["args"]),
     (
         "command",
-        &["analysis", "args", "complete", "comtrade", "context", "format", "term"],
+        &[
+            "analysis", "args", "complete", "comtrade", "context", "format", "select", "term",
+        ],
     ),
     (
         "tui",

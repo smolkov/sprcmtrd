@@ -4,13 +4,14 @@ use crate::term::{out, outln};
 use anyhow::bail;
 use serde::Serialize;
 
-use super::{select_channels, window_at};
+use super::window_at;
 use crate::analysis::frequency::Track;
 use crate::analysis::harmonics::{self, Spectrum};
 use crate::args::HarmonicsArgs;
 use crate::comtrade::{AnalogChannel, Comtrade, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, si, table, time};
+use crate::select;
 
 #[derive(Serialize)]
 struct JsonHarmonic {
@@ -64,7 +65,7 @@ impl HarmonicsArgs {
     pub fn run(self, ctx: &Context) -> anyhow::Result<()> {
         let c = Comtrade::open(&self.file)?;
         let side = ctx.global.side();
-        let (analog, binary) = select_channels(&c, &self.channels)?;
+        let (analog, binary) = select::channels(&c, &self.channels)?;
         if let Some(&i) = binary.first()
             && !self.channels.is_empty()
         {

@@ -920,6 +920,7 @@ crates/sprcmtrd-core/  the library: no user interface
     format/            text formatting shared by the commands and the TUI
       mod.rs           si, time, rate, bytes, table, key_values
       summary.rs       recording summary (info, view, TUI info overlay)
+    select.rs        channels, time windows, voltage and current groups; typed errors
 crates/sprcmtrd/       the program: command line and TUI
   src/
     main.rs            entry point: parse args, set up logging, dispatch
@@ -989,7 +990,9 @@ prints nothing. It builds for `wasm32-unknown-unknown`. It is published with
 
 Layering rule: in the library, `comtrade` knows nothing about the other
 modules. `analysis` and `format` build on `comtrade` only; signal analysis
-logic lives there and the interfaces only show its results.
+logic lives there and the interfaces only show its results. `select` (channels,
+windows, groups) builds on these. Its errors don't name options or keys: each
+interface adds how to put it right.
 
 In the program, the commands (`command`) and the TUI (`tui`) never use each
 other: both build on the library and the shared modules (`term`, `context`),

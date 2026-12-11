@@ -5,7 +5,7 @@ use crate::term::{out, outln};
 use anyhow::{Context as _, bail};
 use serde::Serialize;
 
-use super::{VoltageCurrent, describe_window, time_window, usage, window_at};
+use super::{describe_window, time_window, usage, voltage_current, window_at};
 use crate::analysis::Complex;
 use crate::analysis::fault::{self, Fault};
 use crate::analysis::impedance::Loop;
@@ -15,6 +15,7 @@ use crate::args::{LineImpedance, LocateArgs};
 use crate::comtrade::{Comtrade, Side, round12};
 use crate::context::Context;
 use crate::format::{key_values, si, table, time};
+use crate::select::VoltageCurrent;
 
 /// A complex value in JSON.
 #[derive(Serialize)]
@@ -160,7 +161,7 @@ impl LocateArgs {
         if frequency <= 0.0 {
             bail!("the recording has no line frequency; give it with --frequency");
         }
-        let vc = VoltageCurrent::new(&c, &self.voltage, &self.current)?;
+        let vc = voltage_current(&c, &self.voltage, &self.current)?;
         let z1 = complex(self.z1);
         let z0 = self.z0.map(complex);
         let k0 = z0.map_or_else(Complex::default, |z0| locate::k0(z1, z0));

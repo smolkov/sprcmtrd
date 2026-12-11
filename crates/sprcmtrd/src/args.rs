@@ -7,6 +7,7 @@ use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 use jiff::civil::{Date, DateTime, Time};
 
 use crate::complete::{recordings, theme_names};
+pub use crate::select::TrendStep;
 
 /// Terminal viewer for COMTRADE (IEEE C37.111) power system recordings.
 ///
@@ -1003,15 +1004,6 @@ pub enum FrequencyMethod {
     Crossings,
     /// Turn of the fundamental phasor between windows.
     Phasor,
-}
-
-/// Distance between the rows of `trend`, `frequency` and `impedance --trend`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TrendStep {
-    /// In cycles of the fundamental frequency.
-    Cycles(f64),
-    /// In seconds.
-    Seconds(f64),
 }
 
 /// Output format of `trend`, `frequency` and `impedance`.

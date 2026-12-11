@@ -1,6 +1,6 @@
 //! `sprcmtrd-core`: what every interface of `sprcmtrd` shares, without any
 //! user interface: COMTRADE recordings ([`comtrade`]), signal analysis
-//! ([`analysis`]) and text formatting ([`format`]).
+//! ([`analysis`]), channel and window selection ([`select`]) and text formatting ([`format`]).
 //!
 //! Nothing here prints, starts threads or needs an async runtime; long work
 //! is a blocking function, so each interface picks where it runs.
@@ -11,6 +11,7 @@ pub mod analysis;
 pub mod comtrade;
 pub mod error;
 pub mod format;
+pub mod select;
 
 pub use comtrade::Comtrade;
 pub use error::Error;

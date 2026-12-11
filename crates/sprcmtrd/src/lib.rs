@@ -10,4 +10,4 @@ pub mod term;
 pub mod tui;
 
 // The library, under the names it had as modules of this crate.
-pub use sprcmtrd_core::{Comtrade, Error, analysis, comtrade, error, format};
+pub use sprcmtrd_core::{Comtrade, Error, analysis, comtrade, error, format, select};

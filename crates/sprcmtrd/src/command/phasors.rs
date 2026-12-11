@@ -4,13 +4,14 @@ use crate::term::{out, outln};
 use anyhow::{Context as _, bail};
 use serde::Serialize;
 
-use super::{select_channels, window_at};
+use super::window_at;
 use crate::analysis::phasor::{self, Polar};
 use crate::analysis::sequence;
 use crate::args::PhasorsArgs;
 use crate::comtrade::{Comtrade, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, si, table, time};
+use crate::select;
 
 #[derive(Serialize)]
 struct JsonPhasor {
@@ -55,7 +56,7 @@ impl PhasorsArgs {
     pub fn run(self, ctx: &Context) -> anyhow::Result<()> {
         let c = Comtrade::open(&self.file)?;
         let side = ctx.global.side();
-        let (analog, binary) = select_channels(&c, &self.channels)?;
+        let (analog, binary) = select::channels(&c, &self.channels)?;
         if let Some(&i) = binary.first()
             && !self.channels.is_empty()
         {
@@ -86,7 +87,7 @@ impl PhasorsArgs {
         // the first selected one.
         let (reference_name, reference) = match &self.reference {
             Some(r) => {
-                let (a, _) = select_channels(&c, std::slice::from_ref(r))?;
+                let (a, _) = select::channels(&c, std::slice::from_ref(r))?;
                 let Some(&i) = a.first() else {
                     bail!("the reference {r} is not an analog channel");
                 };

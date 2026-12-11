@@ -4,7 +4,7 @@ use crate::term::{out, outln};
 use anyhow::{anyhow, bail};
 use serde::Serialize;
 
-use super::{select_channels, time_window};
+use super::time_window;
 use crate::analysis::frequency::{self, Candidate, Source};
 use crate::analysis::phasor::{Polar, Window, WindowError};
 use crate::analysis::sequence::Group;
@@ -13,13 +13,14 @@ use crate::args::{TableFormat, TrendArgs, TrendStep};
 use crate::comtrade::{AnalogChannel, Comtrade, Side, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, si, table, time};
+use crate::select;
 
 impl TrendArgs {
     /// Runs the `trend` command.
     pub fn run(self, ctx: &Context) -> anyhow::Result<()> {
         let c = Comtrade::open(&self.file)?;
         let side = ctx.global.side();
-        let (analog, binary) = select_channels(&c, &self.channels)?;
+        let (analog, binary) = select::channels(&c, &self.channels)?;
         if let Some(&i) = binary.first()
             && !self.channels.is_empty()
         {
@@ -52,16 +53,13 @@ impl TrendArgs {
         })?;
         let samples = window.samples;
         let dt = self.cycles / frequency / samples as f64;
-        let step = match self.step {
-            TrendStep::Cycles(n) => n / frequency,
-            TrendStep::Seconds(s) => s,
-        };
+        let step = self.step.seconds(frequency);
         let step_samples = ((step / dt).round() as usize).max(1);
 
         let reference = match &self.reference {
             None => 0,
             Some(r) => {
-                let (a, _) = select_channels(&c, std::slice::from_ref(r))?;
+                let (a, _) = select::channels(&c, std::slice::from_ref(r))?;
                 let Some(pos) = a.first().and_then(|i| analog.iter().position(|j| j == i)) else {
                     bail!("the reference {r} must be one of the shown channels");
                 };
@@ -83,7 +81,7 @@ impl TrendArgs {
         let all: Vec<&AnalogChannel> = c.analog_channels().collect();
         let candidates: Vec<Candidate> = match &self.frequency_from {
             Some(token) => {
-                let (found, _) = select_channels(&c, std::slice::from_ref(token))?;
+                let (found, _) = select::channels(&c, std::slice::from_ref(token))?;
                 let Some(&i) = found.first() else {
                     bail!("--frequency-from takes an analog channel; {token} is binary");
                 };

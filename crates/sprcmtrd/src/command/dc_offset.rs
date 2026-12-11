@@ -5,8 +5,7 @@ use crate::term::{out, outln};
 use anyhow::bail;
 use serde::Serialize;
 
-use super::fault::currents;
-use super::{describe_window, time_window};
+use super::{currents, describe_window, time_window};
 use crate::analysis::Window;
 use crate::analysis::dc_offset::{self, Decay, SIGNIFICANT_PART, TimeConstant};
 use crate::analysis::fault::{self, PHASES};
@@ -87,7 +86,7 @@ impl DcOffsetArgs {
         if frequency <= 0.0 {
             bail!("the recording has no line frequency; give it with --frequency");
         }
-        let current = currents(&c, &self.current)?;
+        let current = currents(&c, &self.current, "--current")?;
         let (t0, t1) = time_window(&c, self.from, self.to)?;
         let range = c.index_range(t0, t1);
         let time = c.time();

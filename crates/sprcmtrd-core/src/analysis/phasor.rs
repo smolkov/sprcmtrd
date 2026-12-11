@@ -84,6 +84,11 @@ impl Window {
     }
 }
 
+/// RMS of a peak phasor, rounded.
+pub fn rms(p: Complex) -> f64 {
+    round12(p.abs() / 2f64.sqrt())
+}
+
 /// Why a channel's phasor could not be computed.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum PhasorError {

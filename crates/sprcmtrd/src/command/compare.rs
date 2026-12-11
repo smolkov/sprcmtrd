@@ -9,16 +9,17 @@ use serde::Serialize;
 
 use super::chart::{self, LABEL_WIDTH};
 use super::trend::csv_name;
-use super::{factor, group, select_channels, step_grid, time_window, usage, window_at};
+use super::{group, step_grid, time_window, usage, window_at};
+use crate::analysis::Complex;
 use crate::analysis::compare::{self, Align, Aligned, Differential, Pair, window_b};
 use crate::analysis::fault::PHASES;
-use crate::analysis::impedance::{Quantity, find_current, unit_factor};
+use crate::analysis::impedance::{Quantity, unit_factor};
 use crate::analysis::phasor::{self, Polar, Window};
-use crate::analysis::{Complex, sequence::Group};
 use crate::args::{AlignArg, CompareArgs, TableFormat, TrendStep};
-use crate::comtrade::{AnalogChannel, AnalogInfo, Comtrade, Side, decimated_segments, round12};
+use crate::comtrade::{AnalogChannel, Comtrade, Side, decimated_segments, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, si, table, time};
+use crate::select::{self, Phases};
 use crate::term;
 
 #[derive(Serialize)]
@@ -135,30 +136,14 @@ struct JsonTrend {
     steps: Vec<JsonStep>,
 }
 
-/// A current A/B/C group and its factor to A.
-struct Currents<'a> {
-    channels: [&'a AnalogChannel; 3],
-    factor: f64,
-}
-
-impl<'a> Currents<'a> {
-    fn new(c: &'a Comtrade, tokens: &[String], option: &str, name: &str) -> anyhow::Result<Self> {
-        let g: Group = if tokens.is_empty() {
-            let infos: Vec<&AnalogInfo> = c.analog_channels().map(|ch| &ch.info).collect();
-            find_current(&infos)
-                .with_context(|| format!("no current A/B/C channel group found in {name}; give it with {option}"))?
-        } else {
-            group(c, tokens, option)?
-        };
-        Ok(Self {
-            channels: g.phases.map(|i| c.analog(i).expect("channel position is valid")),
-            factor: factor(&g, Quantity::Current)?,
-        })
-    }
-
-    fn ids(&self) -> [String; 3] {
-        self.channels.map(|ch| ch.info.id.clone())
-    }
+/// The current group of recording `name`, from `option` or found by unit.
+fn currents_of<'a>(c: &'a Comtrade, tokens: &[String], option: &str, name: &str) -> anyhow::Result<Phases<'a>> {
+    let g = if tokens.is_empty() {
+        select::find_current(c).map_err(|e| anyhow!("{e} in {name}; give it with {option}"))?
+    } else {
+        group(c, tokens, option)?
+    };
+    Ok(Phases::new(c, &g, Quantity::Current)?)
 }
 
 /// Factor from B's unit to A's: 1 for equal units, else both voltages or
@@ -210,7 +195,7 @@ struct Setup<'a> {
     /// The compared pairs, B's factor to A's unit.
     pairs: Vec<Pair<'a>>,
     /// The current groups of A and B (for --differential and --align fault).
-    currents: Option<(Currents<'a>, Currents<'a>)>,
+    currents: Option<(Phases<'a>, Phases<'a>)>,
 }
 
 impl<'a> Setup<'a> {
@@ -235,7 +220,7 @@ impl<'a> Setup<'a> {
             let (ids_a, ids_b) = (ids(a), ids(b));
             let mut pairs = compare::pairs(&str_refs(&ids_a), &str_refs(&ids_b), &args.pair).map_err(|e| anyhow!(e))?;
             if !args.channels.is_empty() {
-                let (only, binary) = select_channels(a, &args.channels)?;
+                let (only, binary) = select::channels(a, &args.channels)?;
                 if !binary.is_empty() {
                     bail!("--channels takes analog channels of A");
                 }
@@ -269,8 +254,8 @@ impl<'a> Setup<'a> {
         };
         let currents = if args.differential || align == Align::Fault {
             Some((
-                Currents::new(a, &args.current_a, "--current-a", "A")?,
-                Currents::new(b, &args.current_b, "--current-b", "B")?,
+                currents_of(a, &args.current_a, "--current-a", "A")?,
+                currents_of(b, &args.current_b, "--current-b", "B")?,
             ))
         } else {
             None
@@ -450,7 +435,7 @@ impl CompareArgs {
         // The angle reference: a channel of A, else the first pair's A.
         let (reference_name, reference) = match &self.reference {
             Some(r) => {
-                let (found, _) = select_channels(a, std::slice::from_ref(r))?;
+                let (found, _) = select::channels(a, std::slice::from_ref(r))?;
                 let Some(&i) = found.first() else {
                     bail!("the reference {r} is not an analog channel of A");
                 };

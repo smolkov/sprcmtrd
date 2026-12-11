@@ -5,7 +5,7 @@ use crate::term::{out, outln};
 use anyhow::bail;
 use serde::Serialize;
 
-use super::{VoltageCurrent, describe_window, trend_steps, window_at};
+use super::{describe_window, trend_steps, voltage_current, window_at};
 use crate::analysis::Complex;
 use crate::analysis::phasor;
 use crate::analysis::power::{self, ThreePhase};
@@ -13,6 +13,7 @@ use crate::args::{PowerArgs, TableFormat};
 use crate::comtrade::{Comtrade, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, si, table, time};
+use crate::select::VoltageCurrent;
 
 /// Phase names of the rows and columns.
 const PHASES: [&str; 3] = ["A", "B", "C"];
@@ -135,7 +136,7 @@ impl PowerArgs {
     pub fn run(self, ctx: &Context) -> anyhow::Result<()> {
         let c = Comtrade::open(&self.file)?;
         let side = ctx.global.side();
-        let vc = VoltageCurrent::new(&c, &self.voltage, &self.current)?;
+        let vc = voltage_current(&c, &self.voltage, &self.current)?;
         let frequency = self.frequency.unwrap_or(c.config.line_frequency);
         if frequency <= 0.0 {
             bail!("the recording has no line frequency; give it with --frequency");

@@ -5,7 +5,7 @@ use anyhow::{anyhow, bail};
 use serde::Serialize;
 
 use super::trend::{source_name, source_text};
-use super::{select_channels, time_window, usage};
+use super::{time_window, usage};
 use crate::analysis::frequency::{self, AtTime, Candidate, Method, Point, Source, Summary, Track};
 use crate::analysis::impedance::{Quantity, unit_factor};
 use crate::analysis::phasor::{Window, WindowError};
@@ -13,6 +13,7 @@ use crate::args::{FrequencyArgs, FrequencyMethod, TableFormat, TrendStep};
 use crate::comtrade::{AnalogChannel, Comtrade, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, table, time};
+use crate::select;
 
 impl FrequencyArgs {
     /// Runs the `frequency` command.
@@ -55,10 +56,7 @@ impl FrequencyArgs {
         })?;
         let samples = window.samples;
         let dt = self.cycles / nominal / samples as f64;
-        let step = match self.step {
-            TrendStep::Cycles(n) => n / nominal,
-            TrendStep::Seconds(s) => s,
-        };
+        let step = self.step.seconds(nominal);
         let step_samples = ((step / dt).round() as usize).max(1);
 
         let (t0, t1) = time_window(&c, self.from, self.to)?;
@@ -226,7 +224,7 @@ fn channel<'a>(
             .find(|a| unit_factor(&a.info.unit).is_some_and(|(q, _)| q == Quantity::Voltage))
             .unwrap_or(all[0]));
     };
-    let (analog, binary) = select_channels(c, &[token.to_owned()])?;
+    let (analog, binary) = select::channels(c, &[token.to_owned()])?;
     if let Some(&i) = binary.first() {
         let ch = c.binary(i).expect("selected index is valid");
         bail!("{} is a binary channel; frequency needs an analog channel", ch.info.id);

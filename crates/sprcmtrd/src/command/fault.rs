@@ -2,24 +2,19 @@
 //! duration, peak currents, operate times).
 
 use crate::term::{out, outln};
-use anyhow::{Context as _, bail};
+use anyhow::{anyhow, bail};
 use serde::Serialize;
 
-use super::{factor, group, select_channels, time_window};
+use super::{currents, group, time_window};
+use crate::analysis::Complex;
 use crate::analysis::fault::{self, Fault, Operate, PHASES, Role};
-use crate::analysis::impedance::{Quantity, find_current, find_voltage};
-use crate::analysis::phasor;
-use crate::analysis::sequence::Group;
-use crate::analysis::{Complex, Window};
+use crate::analysis::impedance::Quantity;
+use crate::analysis::phasor::rms;
 use crate::args::FaultArgs;
-use crate::comtrade::{AnalogChannel, AnalogInfo, BinaryChannel, Comtrade, Side, round12};
+use crate::comtrade::{BinaryChannel, Comtrade, Side, round12};
 use crate::context::Context;
 use crate::format::{key_values, si, table, time as format_time};
-
-/// RMS of a peak phasor.
-fn rms(p: Complex) -> f64 {
-    round12(p.abs() / 2f64.sqrt())
-}
+use crate::select::{self, Phases};
 
 #[derive(Serialize)]
 struct JsonTime {
@@ -91,74 +86,27 @@ struct Json {
     fault: Option<JsonFault>,
 }
 
-/// Three channels of a group with the factor from their unit to V or A.
-pub(super) struct Phases<'a> {
-    pub(super) channels: [&'a AnalogChannel; 3],
-    pub(super) unit: String,
-    pub(super) factor: f64,
-}
-
-impl<'a> Phases<'a> {
-    fn new(c: &'a Comtrade, g: &Group, q: Quantity) -> anyhow::Result<Self> {
-        Ok(Self {
-            channels: g.phases.map(|i| c.analog(i).expect("channel position is valid")),
-            unit: g.unit.clone(),
-            factor: factor(g, q)?,
-        })
-    }
-
-    pub(super) fn ids(&self) -> [String; 3] {
-        self.channels.map(|ch| ch.info.id.clone())
-    }
-
-    /// RMS phasors in V or A over `window`.
-    fn rms(&self, time: &[f64], window: &Window, side: Side) -> [Option<f64>; 3] {
-        self.channels.map(|ch| {
-            phasor::phasor(ch, time, window, side)
-                .ok()
-                .map(|p| rms(p) * self.factor)
-        })
-    }
-}
-
-/// The current group from `--current`, else found by unit.
-pub(super) fn currents<'a>(c: &'a Comtrade, tokens: &[String]) -> anyhow::Result<Phases<'a>> {
-    let g = if tokens.is_empty() {
-        let infos: Vec<&AnalogInfo> = c.analog_channels().map(|ch| &ch.info).collect();
-        find_current(&infos).context("no current A/B/C channel group found; give it with --current")?
-    } else {
-        group(c, tokens, "--current")?
-    };
-    Phases::new(c, &g, Quantity::Current)
-}
-
 /// The voltage group from `--voltage`, else found by unit (none is fine).
 fn voltages<'a>(c: &'a Comtrade, tokens: &[String], circuit: &str) -> anyhow::Result<Option<Phases<'a>>> {
     let g = if tokens.is_empty() {
-        let infos: Vec<&AnalogInfo> = c.analog_channels().map(|ch| &ch.info).collect();
-        find_voltage(&infos, circuit)
+        select::find_voltage(c, circuit)
     } else {
         Some(group(c, tokens, "--voltage")?)
     };
-    g.map(|g| Phases::new(c, &g, Quantity::Voltage)).transpose()
+    Ok(g.map(|g| Phases::new(c, &g, Quantity::Voltage)).transpose()?)
 }
 
-/// The binary channels a role is looked for in: the one of the option, else
-/// all whose id matches the role.
+/// The binary channels a role is looked for in, see [`select::role_channels`].
 fn role_channels<'a>(
     c: &'a Comtrade,
     role: Role,
     token: Option<&String>,
     option: &str,
 ) -> anyhow::Result<Vec<&'a BinaryChannel>> {
-    let Some(token) = token else {
-        return Ok(c.binary_channels().filter(|b| role.matches(&b.info.id)).collect());
-    };
-    let (analog, binary) = select_channels(c, std::slice::from_ref(token))?;
-    if !analog.is_empty() || binary.len() != 1 {
-        bail!("{option} needs a binary channel (dN or id)");
-    }
-    Ok(vec![c.binary(binary[0]).expect("selected index is valid")])
+    select::role_channels(c, role, token).map_err(|e| match e {
+        select::Error::NotBinary => anyhow!("{option} needs a binary channel (dN or id)"),
+        e => e.into(),
+    })
 }
 
 impl FaultArgs {
@@ -170,7 +118,7 @@ impl FaultArgs {
         if frequency <= 0.0 {
             bail!("the recording has no line frequency; give it with --frequency");
         }
-        let current = currents(&c, &self.current)?;
+        let current = currents(&c, &self.current, "--current")?;
         let circuit = current.channels[0].info.circuit.clone();
         let voltage = voltages(&c, &self.voltage, &circuit)?;
         let roles = [

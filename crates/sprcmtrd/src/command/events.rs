@@ -5,12 +5,12 @@ use crate::term::{out, outln};
 use anyhow::bail;
 use serde::Serialize;
 
-use super::select_channels;
 use crate::analysis::events::{self, Event};
 use crate::args::EventsArgs;
 use crate::comtrade::Comtrade;
 use crate::context::Context;
 use crate::format::{key_values, table, time};
+use crate::select;
 
 #[derive(Serialize)]
 struct JsonEvent<'a> {
@@ -42,7 +42,7 @@ impl EventsArgs {
             json,
         } = self;
         let c = Comtrade::open(&file)?;
-        let (analog, binary) = select_channels(&c, &channels)?;
+        let (analog, binary) = select::channels(&c, &channels)?;
         // No selection means all channels, analog ones included; only a named
         // analog channel is a mistake.
         if let Some(&i) = analog.first()

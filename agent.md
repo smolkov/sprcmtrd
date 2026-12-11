@@ -51,6 +51,7 @@ crates/sprcmtrd-core/     library for every interface (TUI, CLI, later GUIs); no
 src/comtrade/   cfg.rs, dat.rs, cff.rs, check.rs, discover.rs, export.rs, write.rs, mod.rs
 src/analysis/   signal analysis: phasor.rs (Window, DFT), sequence.rs, complex.rs, compare.rs, stats.rs, events.rs, fault.rs, dc_offset.rs, locate.rs, trend.rs, harmonics.rs, impedance.rs, power.rs, rms.rs
 src/format/     text formatting: si, time, rate, bytes, table, key_values, summary
+src/select.rs   channels, windows, V/I groups by user input; select::Error
 src/error.rs    comtrade::Error
 tests/          layering.rs (allowed dependencies and module layers)
 

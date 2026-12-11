@@ -5,7 +5,7 @@ use crate::term::{out, outln};
 use anyhow::{Context as _, bail};
 use serde::Serialize;
 
-use super::{VoltageCurrent, describe_window, trend_steps, window_at};
+use super::{describe_window, trend_steps, voltage_current, window_at};
 use crate::analysis::Complex;
 use crate::analysis::impedance::{self, Loop};
 use crate::analysis::phasor;
@@ -13,6 +13,7 @@ use crate::args::{ImpedanceArgs, TableFormat};
 use crate::comtrade::{Comtrade, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, si, table, time};
+use crate::select::VoltageCurrent;
 
 /// Loop voltage (V), loop current (A) and impedance (Ω) of one loop.
 type LoopValue = (Complex, Complex, Complex);
@@ -106,7 +107,7 @@ impl ImpedanceArgs {
     pub fn run(self, ctx: &Context) -> anyhow::Result<()> {
         let c = Comtrade::open(&self.file)?;
         let side = ctx.global.side();
-        let vc = VoltageCurrent::new(&c, &self.voltage, &self.current)?;
+        let vc = voltage_current(&c, &self.voltage, &self.current)?;
         let loops = if self.loops.is_empty() {
             Loop::ALL.to_vec()
         } else {

@@ -160,7 +160,7 @@ Steps 2 to 4 are separate pull requests; the work can stop after any of them.
      `git mv`; release workflow ready for both
    - Tests: all existing, both layering tests, the wasm build
 2. **Selection**
-   - Status: todo
+   - Status: done
    - Files: core `select`; `command/`, `args.rs`
    - Result: channels, windows and V/I groups found in core, typed errors
    - Tests: unit tests for each error; CLI messages unchanged
