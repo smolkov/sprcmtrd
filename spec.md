@@ -927,6 +927,7 @@ crates/sprcmtrd-core/  the library: no user interface
       recording.rs     loaded recording: visible channels, zoom, pan, cursor
       plot.rs          the views (PlotView), lines and values to draw in them
       picker.rs        file picker entries, their filter and directory scan
+      query.rs         search text of the file picker: words, fields, comparing
 crates/sprcmtrd/       the program: command line and TUI
   src/
     main.rs            entry point: parse args, set up logging, dispatch
@@ -1319,8 +1320,34 @@ help overlay are generated from it.
   same check as `list --valid` (configuration and data load completely). The
   choice is kept when changing directories; the title shows `valid only` while it
   is on. Toggling restarts the scan, which then reads every `.dat` and is slower.
-- Filtering on the relative path: case-insensitive substring by default; regex when the query starts
-  with `/` (invalid regex shows an error in the overlay, list stays unchanged).
+- Search: words separated by spaces; all must match, each in any field: `name`
+  (relative path), `station`, `device`, `date` (start time as shown), `circuit`
+  and `channel` (ids) of the analog and binary channels. Directories and
+  unreadable recordings have only `name`. `"…"` makes one word of several (a
+  missing closing quote is fine); a field's name and `:` before a word searches
+  only there, any other prefix is text, a prefix without a word is ignored.
+  Query and fields are compared in the same form: lower case, `ä ö ü ß` as
+  `ae oe ue ss`, `_ - . / \ :` and spaces as one space, a space between a letter
+  and a digit; a word matches if the field contains it. No file is read while
+  typing. An empty query shows all entries in scan order.
+- Order: directories first, then recordings by the rank of their worst word, the
+  same rank in scan order: 1. at the start of a word in `name`, `station` or
+  `device`; 2. elsewhere in these, or in `date`; 3. in `circuit` or `channel`.
+  Results of a running scan are sorted in. The selection stays on its entry;
+  until the user moves it, it stays on the first row. Changing the query goes
+  back to the first row.
+- Matched text is highlighted in the path, station and start time: accent and
+  bold (`Theme::matched`), in directories underlined too, as they are in the
+  accent already. Text that matches only in the converted form is highlighted as
+  a whole column. The bottom line adds `· device: …`, `· circuit: …` or
+  `· channel: …` for the selected entry when a word matched only there.
+- Similar names, only when no entry matches: words of 5 letters or more may
+  differ by one letter (wrong, missing, extra, or two swapped) from a word of
+  `name`, `station`, `device` or `circuit`; other words must match as usual. The
+  bottom line then says `no exact match · 3 similar`. The first exact match of
+  a running scan replaces them.
+- A query starting with `/` is a regex on the relative path (invalid regex shows
+  an error in the overlay, list stays unchanged).
 - Each row: file name, station, start time, #channels (from `.cfg` only).
 - `↑`/`↓` select, `Ctrl+↑`/`Ctrl+↓` or `PgUp`/`PgDn` move 10 entries, `Home`/`End`
   go to the first and last entry, `Enter` open, `Backspace` on empty input goes to

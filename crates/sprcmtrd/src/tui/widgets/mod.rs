@@ -850,10 +850,7 @@ mod tests {
         let mut app = app();
         let mut picker = Picker::new(".".into(), String::new(), true, false, 0);
         for i in 0..n {
-            picker.push(PickerEntry::Dir {
-                name: format!("dir{i}"),
-                path: format!("dir{i}").into(),
-            });
+            picker.push(PickerEntry::dir(format!("dir{i}"), format!("dir{i}").into()));
         }
         app.overlay = Some(Overlay::Picker(picker));
         app
@@ -955,6 +952,86 @@ mod tests {
         let screen = render(&app, 80, 24);
         assert!(screen.contains("1 / 3 entries"), "{screen}");
         assert!(!bar(&app).contains('█'), "{screen}");
+    }
+
+    /// Test app in `theme` with the file picker open on recordings of the
+    /// stations SOUTH and NORTH, searched with `query`.
+    fn app_with_search(no_color: bool, query: &str) -> App {
+        use crate::comtrade::Config;
+        use crate::tui::app::Overlay;
+        use crate::view::{Picker, PickerEntry};
+
+        let mut app = try_app("dark", no_color, None).unwrap();
+        let mut picker = Picker::new(".".into(), String::new(), true, false, 0);
+        picker.push(PickerEntry::dir("northern/".into(), "northern".into()));
+        for station in ["SOUTH", "NORTH"] {
+            let config = format!(
+                "{station},RELAY 21,1999\n1,0A,1D\n1,TRIP_A,,LINE 4,0\n50\n1\n1000,10\n\
+                 20/10/2026,14:00:00.000000\n20/10/2026,14:00:00.000000\nASCII\n1\n"
+            );
+            let name = format!("REC_{}.cfg", &station[..1]);
+            let config = Config::parse(&config).map_err(|e| e.to_string());
+            picker.push(PickerEntry::recording(name.clone(), name.into(), config));
+        }
+        picker.scanning = false;
+        app.overlay = Some(Overlay::Picker(picker));
+        for c in query.chars() {
+            press(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        app
+    }
+
+    #[test]
+    fn picker_highlights_what_matched() {
+        use ratatui::style::{Color, Modifier};
+
+        // The bold text of each row of the list, by row.
+        let bold = |app: &App| -> Vec<String> {
+            let mut t = Terminal::new(TestBackend::new(110, 24)).unwrap();
+            t.draw(|f| draw(f, app)).unwrap();
+            let buf = t.backend().buffer().clone();
+            let (x, y) = cell_of(&buf, "┌ Open recording");
+            (y + 3..y + 6)
+                .map(|row| {
+                    (x + 1..x + 92)
+                        .map(|c| &buf[(c, row)])
+                        .filter(|c| c.modifier.contains(Modifier::BOLD) && c.symbol() != " ")
+                        .inspect(|c| assert!(c.fg != Color::Reset || app.theme.plain))
+                        .map(|c| c.symbol())
+                        .collect()
+                })
+                .collect()
+        };
+        let dir = "▸northern/";
+        assert_eq!(bold(&app_with_search(true, "")), [dir, "", ""]);
+        assert_eq!(bold(&app_with_search(true, "north")), [dir, "NORTH", ""]);
+        assert_eq!(bold(&app_with_search(true, "rec out")), ["RECOUT", "", ""]);
+        assert_eq!(bold(&app_with_search(true, "/rec_n")), ["REC_N", "", ""]);
+        // Only after the conversion: the whole column.
+        assert_eq!(bold(&app_with_search(true, "rec.n")), ["REC_N.cfg", "", ""]);
+        assert_eq!(
+            bold(&app_with_search(true, "14:00:00 south")),
+            ["SOUTH14:00:00", "", ""]
+        );
+        // With colors the selected row is bold anyway.
+        assert_eq!(bold(&app_with_search(false, "circuit:line rec"))[1], "REC");
+    }
+
+    #[test]
+    fn picker_says_what_matched_elsewhere() {
+        let screen = render(&app_with_search(true, "line4 2026-10"), 110, 24);
+        assert!(screen.contains("1 / 2 · 3 entries · circuit: LINE 4 "), "{screen}");
+        let screen = render(&app_with_search(true, "trip relay"), 110, 24);
+        assert!(screen.contains(" · channel: TRIP_A · device: RELAY 21 "), "{screen}");
+        let screen = render(&app_with_search(true, "sotuh"), 110, 24);
+        assert!(screen.contains("no exact match · 1 similar  "), "{screen}");
+        let screen = render(&app_with_search(true, "realy"), 110, 24);
+        assert!(
+            screen.contains("no exact match · 2 similar · device: RELAY 21 "),
+            "{screen}"
+        );
+        let screen = render(&app_with_search(true, "south"), 110, 24);
+        assert!(screen.contains("1 / 1 · 3 entries  "), "{screen}");
     }
 
     #[test]

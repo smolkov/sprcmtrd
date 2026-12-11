@@ -7,6 +7,7 @@
 
 pub mod picker;
 pub mod plot;
+pub mod query;
 pub mod recording;
 
 pub use picker::{Picker, PickerEntry};

@@ -2,12 +2,14 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Row, Table, TableState};
 
 use super::{centered, overlay_block};
 use crate::tui::app::App;
+use crate::tui::theme::Theme;
+use crate::view::query::{Field, Query};
 use crate::view::{Picker, PickerEntry};
 
 const SPINNER: [char; 4] = ['◐', '◓', '◑', '◒'];
@@ -39,27 +41,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, p: &Picker) {
     }
     f.render_widget(Paragraph::new(Line::from(input_line)), input);
 
-    let rows: Vec<Row> = p
-        .filtered
-        .iter()
-        .map(|&i| match &p.entries[i] {
-            PickerEntry::Dir { name, .. } => Row::new(vec![Span::styled(format!("▸ {name}"), theme.accent())]),
-            PickerEntry::Recording { name, details, .. } => match details {
-                Ok((station, start, a, d)) => Row::new(vec![
-                    Span::raw(format!("  {name}")),
-                    Span::raw(station.clone()),
-                    Span::styled(start.clone(), theme.muted()),
-                    Span::styled(format!("{a}A {d}D"), theme.muted()),
-                ]),
-                Err(e) => Row::new(vec![
-                    Span::raw(format!("  {name}")),
-                    Span::styled(e.clone(), theme.error()),
-                ]),
-            },
-        })
-        .collect();
-    let empty = rows.is_empty();
-    let total = rows.len();
+    let total = p.filtered.len();
+    let empty = total == 0;
     // A column for the scrollbar when the rows don't fit.
     let scrolls = total > list.height as usize && list.height > 0;
     let (list, track) = if scrolls {
@@ -68,6 +51,12 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, p: &Picker) {
     } else {
         (list, None)
     };
+    // Only the rows in view: there can be thousands. The selected one is the
+    // last of them when it is further down.
+    let height = list.height as usize;
+    let offset = (p.selected + 1).saturating_sub(height).min(p.selected);
+    let in_view = p.filtered.iter().skip(offset).take(height);
+    let rows: Vec<Row> = in_view.map(|&i| row(theme, p.parsed(), &p.entries[i])).collect();
     let table = Table::new(
         rows,
         [
@@ -78,10 +67,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, p: &Picker) {
         ],
     )
     .row_highlight_style(theme.selection());
-    let mut state = TableState::default().with_selected((!empty).then_some(p.selected));
+    let mut state = TableState::default().with_selected((!empty).then_some(p.selected - offset));
     f.render_stateful_widget(table, list, &mut state);
     if let Some(track) = track {
-        super::scrollbar(f, track, (total, list.height as usize, state.offset()), theme, true);
+        super::scrollbar(f, track, (total, height, offset), theme, true);
     }
 
     // The keys of the picker are its own: say how to get to the settings.
@@ -117,12 +106,55 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, p: &Picker) {
             "0 entries".to_owned()
         } else if p.filtered.is_empty() {
             format!("none of {} entries match", p.entries.len())
+        } else if p.only_similar() {
+            format!("no exact match · {} similar", p.filtered.len())
         } else if p.filtered.len() == p.entries.len() {
             format!("{position} entries")
         } else {
             format!("{position} · {} entries", p.entries.len())
         };
-        Line::styled(text, Style::new().patch(theme.muted()))
+        // What matched where the row doesn't show it.
+        let reasons = p.current().map(|e| p.parsed().reasons(e.fields())).unwrap_or_default();
+        let reasons = reasons
+            .iter()
+            .map(|(field, what)| format!(" · {}: {what}", field.label()));
+        Line::styled(text + &reasons.collect::<String>(), theme.muted())
     };
     f.render_widget(Paragraph::new(message), bottom);
+}
+
+/// The table row of `entry`, with the text matching `query` highlighted.
+fn row(theme: &Theme, query: &Query, entry: &PickerEntry) -> Row<'static> {
+    let fields = entry.fields();
+    let cell = |before: &'static str, text: &str, field: Field, style: Style, matched: Style| {
+        let mut spans = vec![Span::styled(before, style)];
+        let mut end = 0;
+        for r in query.highlights(fields, field) {
+            spans.push(Span::styled(text[end..r.start].to_owned(), style));
+            spans.push(Span::styled(text[r.clone()].to_owned(), matched));
+            end = r.end;
+        }
+        spans.push(Span::styled(text[end..].to_owned(), style));
+        Line::from(spans)
+    };
+    let (plain, matched) = (Style::new(), theme.matched());
+    match entry {
+        PickerEntry::Dir { name, .. } => {
+            // Already in the accent.
+            let matched = matched.add_modifier(Modifier::UNDERLINED);
+            Row::new([cell("▸ ", name, Field::Name, theme.accent(), matched)])
+        }
+        PickerEntry::Recording { name, details, .. } => {
+            let name = cell("  ", name, Field::Name, plain, matched);
+            match details {
+                Ok((station, start, a, d)) => Row::new([
+                    name,
+                    cell("", station, Field::Station, plain, matched),
+                    cell("", start, Field::Date, theme.muted(), matched),
+                    Line::styled(format!("{a}A {d}D"), theme.muted()),
+                ]),
+                Err(e) => Row::new([name, Line::styled(e.clone(), theme.error())]),
+            }
+        }
+    }
 }

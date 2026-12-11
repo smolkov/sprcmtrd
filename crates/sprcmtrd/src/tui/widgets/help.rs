@@ -50,8 +50,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, scroll: u16) {
     for text in [
         "Searches all subdirectories; Ctrl+r toggles this directory only",
         "Ctrl+b toggles showing only valid recordings (configuration and data load)",
-        "Type to filter by path (case-insensitive substring)",
-        "Start the filter with / to use a regular expression",
+        "Type words from the path, station, device, time, circuits or channels",
+        "\"line 4\" keeps words together, station:north searches one field",
+        "Start with / for a regular expression on the path",
         "↑/↓ select, Ctrl+↑/↓ or PgUp/PgDn move 10, Home/End first and last",
         "Enter opens a file or directory",
         "Backspace on an empty filter goes to the parent directory",

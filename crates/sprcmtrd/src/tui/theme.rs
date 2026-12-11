@@ -166,6 +166,12 @@ impl Theme {
         Style::new().fg(self.accent).add_modifier(self.styles.accent)
     }
 
+    /// Style for text that matches a search: bold in any theme, so it shows
+    /// without colors.
+    pub fn matched(&self) -> Style {
+        self.accent().add_modifier(Modifier::BOLD)
+    }
+
     /// Style for warnings.
     pub fn warning(&self) -> Style {
         Style::new().fg(self.warning).add_modifier(self.styles.warning)

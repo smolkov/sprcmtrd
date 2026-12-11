@@ -867,17 +867,17 @@ impl App {
             }
             // Before the plain arrows, which match any modifier.
             KeyCode::Up if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                p.selected = moved(p.selected, -JUMP, p.filtered.len());
+                p.select(moved(p.selected, -JUMP, p.filtered.len()));
             }
             KeyCode::Down if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                p.selected = moved(p.selected, JUMP, p.filtered.len());
+                p.select(moved(p.selected, JUMP, p.filtered.len()));
             }
-            KeyCode::Up => p.selected = p.selected.saturating_sub(1),
-            KeyCode::Down => p.selected = (p.selected + 1).min(p.filtered.len().saturating_sub(1)),
-            KeyCode::PageUp => p.selected = moved(p.selected, -JUMP, p.filtered.len()),
-            KeyCode::PageDown => p.selected = moved(p.selected, JUMP, p.filtered.len()),
-            KeyCode::Home => p.selected = 0,
-            KeyCode::End => p.selected = p.filtered.len().saturating_sub(1),
+            KeyCode::Up => p.select(p.selected.saturating_sub(1)),
+            KeyCode::Down => p.select(p.selected + 1),
+            KeyCode::PageUp => p.select(moved(p.selected, -JUMP, p.filtered.len())),
+            KeyCode::PageDown => p.select(moved(p.selected, JUMP, p.filtered.len())),
+            KeyCode::Home => p.select(0),
+            KeyCode::End => p.select(usize::MAX),
             KeyCode::Enter => match p.current().cloned() {
                 Some(PickerEntry::Dir { path, .. }) => {
                     p.query.clear();
@@ -912,7 +912,6 @@ impl App {
             }
             KeyCode::Char(c) if typing => {
                 p.query.push(c);
-                p.selected = 0;
                 p.refilter();
             }
             _ => {

@@ -1,7 +1,7 @@
 # Smart search in the file picker
 
 - RFC: 0005
-- Status: draft
+- Status: done
 - Spec: [File picker overlay](../spec.md#file-picker-overlay)
 
 ## Summary
@@ -138,17 +138,18 @@ much in channel lists.
 ## Implementation plan
 
 1. **Search in the configuration**
-   - Status: todo
+   - Status: done
    - Files: core `view/picker.rs`, new `view/query.rs`; `widgets/filepicker.rs`
-   - Result: words, prefixes and all fields are found
+   - Result: words, prefixes and all fields are found; 10 000 recordings with 122
+     channels take 1 to 5 ms per key (release build)
    - Tests: query and fields in core; the existing picker tests
 2. **Ranking and display**
-   - Status: todo
+   - Status: done
    - Files: core `view/`; `tui/app.rs`, `widgets/filepicker.rs`, `theme.rs`
    - Result: best first, stable selection, highlight, reason in the bottom line
    - Tests: ranks and selection in core; render tests
 3. **Similar names**
-   - Status: todo
+   - Status: done
    - Files: core `view/query.rs`; `widgets/filepicker.rs`
    - Result: a typing error still finds the station
    - Tests: the one-letter rule; exact matches replace similar ones

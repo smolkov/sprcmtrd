@@ -76,6 +76,7 @@ The `frequency` items, the `harmonics` window and the TUI overlay were built in 
 * [ ] More light themes (`solarized-light`, `tokyonight-day`).
 * [ ] `power` with phase-to-phase voltages only (no neutral): two-wattmeter (Aron) method.
 * [ ] Scroll the plot area with the mouse wheel. Needs mouse capture, which stops normal text selection in the terminal, so it should be optional.
+* [x] Smart search in the file picker: by station, device, date, circuit and channel. See `rfcs/0005-smart-picker-search.md`.
 * [x] Show the scroll position in the long lists too: a scrollbar and the selected position (`12 / 40`) in the sidebar channel list and the file picker. See `tasks/tui-list-scroll-position.md`.
 * [ ] Allow more than one key per action in the configuration overlay (rebinding currently replaces all keys).
 
