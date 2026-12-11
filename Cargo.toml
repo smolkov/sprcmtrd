@@ -1,6 +1,6 @@
 # The version comes first: the release pipelines read the first `version =`.
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 rust-version = "1.88"
 authors = ["Aleksandr Smolkov <aleksandr.smolkov@sprecher-automation.com>"]
@@ -17,7 +17,7 @@ resolver = "3"
 
 [workspace.dependencies]
 # Both crates are released together, with the same version.
-sprcmtrd-core = { path = "crates/sprcmtrd-core", version = "=1.1.0" }
+sprcmtrd-core = { path = "crates/sprcmtrd-core", version = "=1.1.1" }
 jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
