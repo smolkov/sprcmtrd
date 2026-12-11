@@ -1,0 +1,29 @@
+[package]
+name = "sprcmtrd-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "COMTRADE (IEEE C37.111) files and power system signal analysis, the library of sprcmtrd"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["comtrade", "power-system", "oscillography", "phasor", "disturbance"]
+categories = ["science", "parser-implementations"]
+include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+# No user interface or runtime here (clap, ratatui, tokio, …), so any
+# interface can use the crate; tests/layering.rs checks the list.
+[dependencies]
+jiff.workspace = true
+memmap2 = "0.9"
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+toml = "1.2"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the release binary for TARGET on Debian and packs it with the README
 # and licenses into dist/sprcmtrd-TAG-TARGET.tar.gz (Linux) or .zip (Windows);
-# for Linux also a Debian package (cargo-deb, settings in Cargo.toml).
+# for Linux also a Debian package (cargo-deb, settings in crates/sprcmtrd/Cargo.toml).
 #
 #   ci/build-release.sh x86_64-unknown-linux-gnu v0.2.0
 #
@@ -48,7 +48,7 @@ case "$target" in
     *linux*)
         # A fixed version, so a new release of cargo-deb can't change the build.
         command -v cargo-deb > /dev/null || cargo install cargo-deb --version 3.8.0 --locked --quiet
-        cargo deb --no-build --no-strip --target "$target" --output dist/
+        cargo deb -p sprcmtrd --no-build --no-strip --target "$target" --output dist/
         ;;
 esac
 ls -l dist

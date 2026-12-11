@@ -2,7 +2,8 @@
 
 - **Issue:** none, from `todo.md` ("Tauri ui ideas", and "Make `comtrade` its
   own crate in a workspace" under Refactoring / Library)
-- **Status:** planned, waiting for approval
+- **Status:** planned, waiting for approval; stage 1 is replaced by
+  [RFC 0004](../rfcs/0004-workspace-core-crate.md)
 
 ## Goal
 

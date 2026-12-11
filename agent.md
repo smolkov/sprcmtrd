@@ -30,13 +30,13 @@ COMTRADE (IEEE C37.111) recordings: CLI commands plus a ratatui TUI.
 Run all of these before declaring work done. CI runs exactly these:
 
 ```sh
-cargo fmt --check                                   # rustfmt.toml: max_width = 120
+cargo fmt --all --check                              # rustfmt.toml: max_width = 120
 cargo clippy --locked --all-targets -- -D warnings  # no warnings allowed
 cargo test --locked                                 # unit, TUI render, CLI tests
 cargo +1.88 check --locked --all-targets            # minimum supported Rust
 ```
 
-- Run `cargo fmt` after edits; CI fails on unformatted code.
+- Run `cargo fmt --all` after edits; CI fails on unformatted code.
 - `--locked`: a dependency or version change must update `Cargo.lock` in the same
   commit (`cargo check` without `--locked` updates it).
 - MSRV is 1.88 (`rust-version` in `Cargo.toml`; let-chains need it). New
@@ -47,29 +47,38 @@ cargo +1.88 check --locked --all-targets            # minimum supported Rust
 ## Architecture
 
 ```
-src/comtrade/   COMTRADE library: cfg.rs, dat.rs, cff.rs, check.rs, discover.rs, export.rs, write.rs, mod.rs
+crates/sprcmtrd-core/     library for every interface (TUI, CLI, later GUIs); no UI
+src/comtrade/   cfg.rs, dat.rs, cff.rs, check.rs, discover.rs, search.rs, export.rs, write.rs, save.rs, mod.rs
 src/analysis/   signal analysis: phasor.rs (Window, DFT), sequence.rs, complex.rs, compare.rs, stats.rs, events.rs, fault.rs, dc_offset.rs, locate.rs, trend.rs, harmonics.rs, impedance.rs, power.rs, rms.rs
+src/format/     text formatting: si, time, rate, bytes, table, key_values, summary
+src/select.rs   channels, windows, V/I groups by user input; select::Error
+src/view/       viewer state, drawn by the TUI: recording.rs (channels, zoom, cursor),
+                plot.rs (PlotView, lines to draw), picker.rs (file picker entries, scan)
+src/error.rs    comtrade::Error
+tests/          layering.rs (allowed dependencies and module layers)
+
+crates/sprcmtrd/          the program
 src/command/    info, list, check, view, chart (braille charts of view and compare --plot), events, fault, dc_offset, stats, phasors, trend, harmonics, impedance, locate, compare, power, export, cut, convert, completions + shared formatting (si, time, table)
 src/tui/        app.rs (state, key and action dispatch), keys.rs (Action, BINDINGS, KeyMap),
-                picker.rs (file picker, directory scan), recording.rs (channels, zoom, cursor),
-                event.rs, theme.rs, widgets/
+                picker.rs (background directory scan), event.rs, theme.rs, widgets/
 src/args.rs     clap definitions      src/config.rs   config.toml load/save
 src/context.rs  Context (global options, config) for commands and TUI
-src/format/     shared text formatting: si, time, rate, bytes, table, key_values, summary
 src/complete.rs dynamic shell completion of recordings (COMPLETE=<shell> sprcmtrd)
 src/term/       terminal output: Spinner, LiveTable, Palette colors (only on a terminal, never color
                 alone), ThemeKind (light / dark), themes/ (theme files, Catalog), fit,
                 terminal_width
-src/error.rs    comtrade::Error       src/logging.rs  tracing setup
+src/logging.rs  tracing setup
 tests/cli.rs    CLI integration tests  tests/data/     sample recordings
 ```
 
-- **Layering:** `comtrade` is a plain synchronous library and must not depend on
-  `analysis`, `command` or `tui`. `analysis` builds on `comtrade` only: put
-  signal analysis there (with tests) and let commands only format results.
-  `command` (CLI) and `tui` never use each other; shared code goes into
-  `format`, `term`, `context` or `analysis`, and `main.rs` picks the side.
-  `tests/layering.rs` fails when a layer uses a module it must not.
+- **Layering:** `sprcmtrd-core` has no UI, async or command line dependency,
+  prints nothing, and names no option or key in a message; `sprcmtrd` adds
+  those. In it, `analysis` and `format` build on `comtrade` only: put signal
+  analysis there (with tests) and let commands only format results. In
+  `sprcmtrd`, `command` (CLI) and `tui` never use each other; what they share
+  goes into the library, `term` or `context`, and `main.rs` picks the side.
+  The library is re-exported, so `crate::comtrade::…` works in `sprcmtrd`.
+  `tests/layering.rs` of each crate fails when a layer uses what it must not.
 - **Async:** only the TUI event loop uses Tokio. Blocking work (loading a `.dat`,
   directory scans) runs in `spawn_blocking` and reports back through
   `event::Message`.
@@ -106,7 +115,7 @@ tests/cli.rs    CLI integration tests  tests/data/     sample recordings
 - Add tests with every change: unit tests next to the code, TUI rendering with
   ratatui `TestBackend` (see `tui/widgets/mod.rs` tests), CLI behaviour and exit
   codes in `tests/cli.rs` with `assert_cmd`.
-- `tests/data/` holds small **synthetic** recordings (1991 ASCII, 1999 BINARY,
+- `crates/sprcmtrd/tests/data/` holds small **synthetic** recordings (1991 ASCII, 1999 BINARY,
   1999 ASCII 4 s at 1 kHz, 2013 BINARY32, 2013 FLOAT32 `.cff`, a broken `.cfg`). They are binary for git
   (`.gitattributes`); never let tools rewrite line endings. Adding a file there
   changes `list` output, so update `list_shows_recordings_and_errors`.
@@ -116,7 +125,7 @@ tests/cli.rs    CLI integration tests  tests/data/     sample recordings
 - Tests run on Linux, macOS and Windows in CI: build expected paths with
   `Path::join(...).display()`, never hard-code `/` in displayed paths.
 - For TUI changes, also check a real terminal: run the binary in `tmux`
-  (`tmux new-session -d -s t -x 110 -y 30 "./target/debug/sprcmtrd tests/data"`,
+  (`tmux new-session -d -s t -x 110 -y 30 "./target/debug/sprcmtrd crates/sprcmtrd/tests/data"`,
   `tmux send-keys`, `tmux capture-pane -p`; `-e` shows colors). Send `Esc` and the
   next key in separate `send-keys` calls, otherwise they arrive as `Alt+key`.
 
@@ -159,7 +168,8 @@ host's podman uses `vfs` storage on a nearly full disk.
 
 ## Releases
 
-1. On a branch `release-X.Y.Z`: bump `version` in `Cargo.toml` and run
+1. On a branch `release-X.Y.Z`: bump `version` in `Cargo.toml` (twice: the
+   workspace and its `sprcmtrd-core` dependency) and run
    `cargo check` to update `Cargo.lock`; update the version in the `.deb`
    names of the README and `docs/src/installation.md` and in
    `docs/src/introduction.md`; run all checks and commit as `Release X.Y.Z`;
@@ -169,12 +179,13 @@ host's podman uses `vfs` storage on a nearly full disk.
    `git tag -a vX.Y.Z -m "sprcmtrd X.Y.Z" && git push origin vX.Y.Z && git push gitlab main vX.Y.Z`.
    Usually the user does this.
 3. GitHub (`.github/workflows/release.yml`) checks the tag (matches
-   `Cargo.toml`, on `main`), tests, `cargo publish --dry-run`, `cargo deny`;
+   `Cargo.toml`, on `main`), tests, `cargo package --workspace`, `cargo deny`;
    builds Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows MSVC
    (archives with binary, README, licenses), Debian packages for both Linux
    targets (`cargo deb`); after the approval of the environment `release` it
-   publishes a release with `SHA256SUMS`, then the crate on crates.io
-   (Trusted Publishing, no token; skipped when the version is there already).
+   publishes a release with `SHA256SUMS`, then the crates on crates.io,
+   `sprcmtrd-core` first (Trusted Publishing, no token; skipped when the version
+   is there already; the first version of a new crate is published by hand).
    GitLab (`.gitlab-ci.yml`, `ci/*.sh`) builds Linux x86_64/aarch64 (with
    `.deb`) and Windows MinGW on Linux runners and creates a release from the
    package registry.
@@ -182,11 +193,12 @@ host's podman uses `vfs` storage on a nearly full disk.
    run `--version`; install the `.deb` in a clean container
    (`podman run --rm -v ./dist:/deb:ro debian:trixie-slim …`).
 
-Packaging settings are in `Cargo.toml` (license `MIT OR Apache-2.0`, metadata,
-`include`, release profile, `[package.metadata.deb]`); completion stubs for the
-`.deb` are in `packaging/completions/`. The release workflow publishes on
+Packaging settings are in `crates/sprcmtrd/Cargo.toml` (license `MIT OR Apache-2.0`, metadata,
+`include`, `[package.metadata.deb]`) and the root `Cargo.toml` (version,
+release profile); completion stubs for the
+`.deb` are in `crates/sprcmtrd/packaging/completions/`. The release workflow publishes on
 crates.io; `cargo publish` by hand only if the workflow can't, from the tagged
-commit, after `cargo publish --dry-run --locked`. `cargo deny` fails on yanked
+commit, after `cargo package --workspace --locked`, the library first. `cargo deny` fails on yanked
 crates (`yanked = "deny"`), so update them before a release.
 
 The tag must match `Cargo.toml` or both release pipelines stop. Test changes to

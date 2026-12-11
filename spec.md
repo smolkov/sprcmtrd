@@ -15,7 +15,7 @@ recorded during power system disturbances, faults and simulation tests.
 
 | Item              | Value                                   |
 |-------------------|-----------------------------------------|
-| Crate name        | `sprcmtrd`                              |
+| Crates            | `sprcmtrd` (program), `sprcmtrd-core` (library) |
 | Binary name       | `sprcmtrd`                              |
 | Rust edition      | 2024 (matches `Cargo.toml`)             |
 | Async runtime     | Tokio (used for TUI event loop only)    |
@@ -889,102 +889,122 @@ completion of `clap_complete`, feature `unstable-dynamic`).
 ## Architecture
 
 ```
-src/
-  main.rs            entry point: parse args, set up logging, dispatch
-  lib.rs             library root, re-exports public API
-  args.rs            clap definitions (Cli, Command, one XxxArgs per subcommand,
-                     global options); each XxxArgs::run lives in command/xxx.rs
-  error.rs           error types (thiserror)
-  config.rs          application configuration (parsing, loading, defaults)
-  logging.rs          logging setup (env_logger, log levels)
-  context.rs         Context: global options and configuration (commands, TUI)
-  format/            text formatting shared by the commands and the TUI
-    mod.rs           si, time, rate, bytes, table, key_values
-    summary.rs       recording summary (info, view, TUI info overlay)
-  term/              terminal output shared by the commands and the TUI
-    mod.rs           terminal_width, fit
-    theme.rs         light / dark background (ThemeKind)
-    themes/          theme files: built-in *.toml, user themes, Catalog, ThemeSpec
-    spinner.rs       progress line on stderr (list, check)
-    table.rs         table printed row by row (list)
-    style.rs         colors (Palette: check)
-  analysis/          signal analysis of loaded recordings (uses comtrade)
-    mod.rs           overview, re-exports
-    complex.rs       complex numbers for phasors
-    phasor.rs        Window, DFT phasor, Polar (phasors)
-    sequence.rs      symmetrical components, three-phase groups (phasors)
-    stats.rs         channel statistics (stats)
-    events.rs        binary channel changes (events)
-    fault.rs         inception, faulted phases, operate times (fault)
-    dc_offset.rs     DC offset fit of the fault current: D, τ (dc-offset)
-    trend.rs         values over time, step by step (trend)
-    harmonics.rs     harmonic spectrum, THD (harmonics)
-    impedance.rs     fault loop impedances (impedance)
-    compare.rs       alignment, channel pairs, trend, differential current (compare)
-    locate.rs        fault location: reactance, Takagi (locate)
-    power.rs         active, reactive, apparent power (power)
-  comtrade/
-    mod.rs           Comtrade, AnalogChannel, BinaryChannel, public API
-    cfg.rs           .cfg parser (all revisions)
-    dat.rs           .dat reader (ASCII, BINARY, BINARY32, FLOAT32)
-    cff.rs           .cff splitter (2013)
-    write.rs         .cfg / .dat / .cff writer (convert)
-    export.rs        samples as CSV / JSON (export)
-    check.rs         validation of recordings (check)
-    discover.rs      find sibling files / recordings in a directory
-  command/
-    mod.rs           Command::run dispatch
-    info.rs
-    list.rs
-    view.rs
-    chart.rs        Braille line charts (view, compare --plot)
-    check.rs        Validate recordings
-    events.rs       Timeline of binary channel changes
-    fault.rs        Fault summary
-    dc_offset.rs    DC offset of the fault current
-    stats.rs        Channel statistics
-    phasors.rs      Phasors and symmetrical components
-    trend.rs        Values over time, cycle by cycle
-    harmonics.rs    Harmonic spectrum and THD
-    impedance.rs    Apparent impedance of the fault loops
-    compare.rs      Two recordings side by side
-    locate.rs       Fault location
-    power.rs        Active, reactive power and power factor
-    export.rs       Samples as CSV / JSON
-    cut.rs          Time window / channels as a new recording
-    convert.rs      Write a recording as another revision / format
-    completions.rs  Generate tab-completion scripts for your shell
-  tui/
-    mod.rs           run(): terminal setup/teardown, event loop
-    app.rs           App state, key and action dispatch
-    keys.rs          Action, BINDINGS table, KeySpec, KeyMap (configured keys)
-    picker.rs        file picker state and background directory scan
-    recording.rs     loaded recording: visible channels, zoom, pan, cursor
-    event.rs         event stream (keys, resize, tick, background load results)
-    theme.rs         Theme: colors and styles by role, from a ThemeSpec
-    widgets/
-      header.rs
-      channels.rs    channel list sidebar
-      plot.rs        analog line plot + binary status strip
-      impedance.rs   R-X diagrams of the impedance view
-      footer.rs
-      filepicker.rs  overlay
-      info.rs        recording info overlay
-      help.rs        key help overlay
-tests/
-  data/              sample COMTRADE files (each revision and format)
-  cli.rs             integration tests for commands
+crates/sprcmtrd-core/  the library: no user interface
+  src/
+    lib.rs           library root
+    error.rs           error types (thiserror)
+    comtrade/
+      mod.rs           Comtrade, AnalogChannel, BinaryChannel, public API
+      cfg.rs           .cfg parser (all revisions)
+      dat.rs           .dat reader (ASCII, BINARY, BINARY32, FLOAT32)
+      cff.rs           .cff splitter (2013)
+      write.rs         .cfg / .dat / .cff writer (convert)
+      export.rs        samples as CSV / JSON (export)
+      check.rs         validation of recordings (check)
+      discover.rs      find sibling files / recordings in a directory
+      search.rs        recordings in directories by name and content (list, file picker)
+      save.rs          writes a recording to disk and reads it back (convert, cut)
+    analysis/          signal analysis of loaded recordings (uses comtrade)
+      mod.rs           overview, re-exports
+      complex.rs       complex numbers for phasors
+      phasor.rs        Window, DFT phasor, Polar (phasors)
+      sequence.rs      symmetrical components, three-phase groups (phasors)
+      stats.rs         channel statistics (stats)
+      events.rs        binary channel changes (events)
+      fault.rs         inception, faulted phases, operate times (fault)
+      dc_offset.rs     DC offset fit of the fault current: D, τ (dc-offset)
+      trend.rs         values over time, step by step (trend)
+      harmonics.rs     harmonic spectrum, THD (harmonics)
+      impedance.rs     fault loop impedances (impedance)
+      compare.rs       alignment, channel pairs, trend, differential current (compare)
+      locate.rs        fault location: reactance, Takagi (locate)
+      power.rs         active, reactive, apparent power (power)
+    format/            text formatting shared by the commands and the TUI
+      mod.rs           si, time, rate, bytes, table, key_values
+      summary.rs       recording summary (info, view, TUI info overlay)
+    select.rs        channels, time windows, voltage and current groups; typed errors
+    view/              state of a viewer, without drawing it
+      recording.rs     loaded recording: visible channels, zoom, pan, cursor
+      plot.rs          the views (PlotView), lines and values to draw in them
+      picker.rs        file picker entries, their filter and directory scan
+crates/sprcmtrd/       the program: command line and TUI
+  src/
+    main.rs            entry point: parse args, set up logging, dispatch
+    lib.rs             re-exports sprcmtrd-core
+    args.rs            clap definitions (Cli, Command, one XxxArgs per subcommand,
+                       global options); each XxxArgs::run lives in command/xxx.rs
+    config.rs          application configuration (parsing, loading, defaults)
+    logging.rs          logging setup (env_logger, log levels)
+    context.rs         Context: global options and configuration (commands, TUI)
+    term/              terminal output shared by the commands and the TUI
+      mod.rs           terminal_width, fit
+      theme.rs         light / dark background (ThemeKind)
+      themes/          theme files: built-in *.toml, user themes, Catalog, ThemeSpec
+      spinner.rs       progress line on stderr (list, check)
+      table.rs         table printed row by row (list)
+      style.rs         colors (Palette: check)
+    command/
+      mod.rs           Command::run dispatch
+      info.rs
+      list.rs
+      view.rs
+      chart.rs        Braille line charts (view, compare --plot)
+      check.rs        Validate recordings
+      events.rs       Timeline of binary channel changes
+      fault.rs        Fault summary
+      dc_offset.rs    DC offset of the fault current
+      stats.rs        Channel statistics
+      phasors.rs      Phasors and symmetrical components
+      trend.rs        Values over time, cycle by cycle
+      harmonics.rs    Harmonic spectrum and THD
+      impedance.rs    Apparent impedance of the fault loops
+      compare.rs      Two recordings side by side
+      locate.rs       Fault location
+      power.rs        Active, reactive power and power factor
+      export.rs       Samples as CSV / JSON
+      cut.rs          Time window / channels as a new recording
+      convert.rs      Write a recording as another revision / format
+      completions.rs  Generate tab-completion scripts for your shell
+    tui/
+      mod.rs           run(): terminal setup/teardown, event loop
+      app.rs           App state, key and action dispatch
+      keys.rs          Action, BINDINGS table, KeySpec, KeyMap (configured keys)
+      picker.rs        background directory scan of the file picker
+      event.rs         event stream (keys, resize, tick, background load results)
+      theme.rs         Theme: colors and styles by role, from a ThemeSpec
+      widgets/
+        header.rs
+        channels.rs    channel list sidebar
+        plot.rs        analog line plot + binary status strip
+        impedance.rs   R-X diagrams of the impedance view
+        footer.rs
+        filepicker.rs  overlay
+        info.rs        recording info overlay
+        help.rs        key help overlay
+  tests/
+    data/              sample COMTRADE files (each revision and format)
+    cli.rs             integration tests for commands
 ```
 
-Layering rule: `comtrade` knows nothing about `analysis`, `command` or `tui`. It
-is a plain, synchronous library and could be published as its own crate later.
-`analysis` builds on `comtrade` only; signal analysis logic lives there and the
-commands (and later the TUI) only format its results.
+The project is a Cargo workspace. `sprcmtrd-core` is the library of every
+interface, the command line and TUI today, GUIs later (each its own crate that
+depends on the library and never on another interface). It is plain and
+synchronous: no user interface, async runtime or command line parsing, and it
+prints nothing. It builds for `wasm32-unknown-unknown`. It is published with
+`sprcmtrd` in the same version; its API may change in any release.
 
-The commands (`command`) and the TUI (`tui`) never use each other: both build on
-the shared modules (`comtrade`, `analysis`, `format`, `term`, `context`), and
-`main.rs` chooses between them. `tests/layering.rs` checks these rules from the
-`crate::…` paths in the sources.
+Layering rule: in the library, `comtrade` knows nothing about the other
+modules. `analysis` and `format` build on `comtrade` only; signal analysis
+logic lives there and the interfaces only show its results. `select` (channels,
+windows, groups) builds on these, and so does `view`, the state of a viewer:
+the TUI draws what it gives, reduced to as many columns as it has. Errors of
+the library don't name options or keys: each
+interface adds how to put it right.
+
+In the program, the commands (`command`) and the TUI (`tui`) never use each
+other: both build on the library and the shared modules (`term`, `context`),
+and `main.rs` chooses between them. `tests/layering.rs` of each crate checks
+these rules.
 
 ## Comtrade module
 
@@ -1317,7 +1337,8 @@ help overlay are generated from it.
 
 ### Configuration overlay
 
-- Opens with `Ctrl+,`; shows current configuration for theme and key bindings.
+- Opens with `c` or `Ctrl+,`, in the file picker (where `c` is text) with
+  `Ctrl+e` or `Ctrl+,`; closing it then returns to the picker. Shows current configuration for theme and key bindings.
 - `Esc` closes the overlay.
 - Changes take effect immediately and are saved to the configuration file.
 - Configuration file is located at `~/.config/sprcmtrd/config.toml`.

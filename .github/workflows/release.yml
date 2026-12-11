@@ -1,10 +1,10 @@
-# Build release binaries, publish a GitHub release and publish the crate on
+# Build release binaries, publish a GitHub release and publish the crates on
 # crates.io when a version tag is pushed:
 #
 #   git tag -a v0.1.0 -m "sprcmtrd 0.1.0" && git push origin v0.1.0
 #
 # The tag must match the version in Cargo.toml and be on main. crates.io uses
-# Trusted Publishing (no stored token): the crate's settings on crates.io
+# Trusted Publishing (no stored token): the settings of each crate on crates.io
 # name this repository, release.yml and the environment `release`.
 name: Release
 
@@ -46,8 +46,9 @@ jobs:
       # No caches in release runs: a poisoned cache would end up in the
       # published binaries.
       - run: cargo test --locked
-      # The crate as crates.io will get it: packaged and built.
-      - run: cargo publish --dry-run --locked
+      # The crates as crates.io will get them: packaged and built. Together,
+      # because sprcmtrd alone needs its sprcmtrd-core to be on crates.io.
+      - run: cargo package --workspace --locked
       # Advisories, yanked crates, licenses of the sources (as deny.yml).
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
@@ -89,13 +90,13 @@ jobs:
             cp "target/${{ matrix.target }}/release/sprcmtrd" "$name/"
             tar czf "out/$name.tar.gz" "$name"
           fi
-      # Debian packages for the Linux targets (settings in Cargo.toml).
+      # Debian packages for the Linux targets (settings in crates/sprcmtrd/Cargo.toml).
       - if: runner.os == 'Linux'
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deb@3.8.0
       - if: runner.os == 'Linux'
-        run: cargo deb --no-build --no-strip --target ${{ matrix.target }} --output out/
+        run: cargo deb -p sprcmtrd --no-build --no-strip --target ${{ matrix.target }} --output out/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
@@ -154,19 +155,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: stable
-      - name: Already on crates.io?
-        id: published
+      # A short-lived token from crates.io, revoked when the job ends.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # The library first: sprcmtrd needs it. `cargo publish` waits until
+      # crates.io has it. A crate that is there already is skipped (a re-run,
+      # or published by hand).
+      - name: Publish
         run: |
           version="${GITHUB_REF_NAME#v}"
-          if cargo info "sprcmtrd@$version" --registry crates-io > /dev/null 2>&1; then
-            echo "::notice::sprcmtrd $version is already on crates.io; nothing to publish"
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          fi
-      # A short-lived token from crates.io, revoked when the job ends.
-      - if: steps.published.outputs.done != 'true'
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-        id: auth
-      - if: steps.published.outputs.done != 'true'
-        run: cargo publish --locked
+          for crate in sprcmtrd-core sprcmtrd; do
+            if cargo info "$crate@$version" --registry crates-io > /dev/null 2>&1; then
+              echo "::notice::$crate $version is already on crates.io; nothing to publish"
+            else
+              cargo publish --locked -p "$crate"
+            fi
+          done
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

@@ -10,21 +10,21 @@ was built by this repository's release workflow, verify its build
 provenance with the GitHub CLI (releases from 1.0.1 on):
 
 ```sh
-gh attestation verify sprcmtrd_1.1.0-1_amd64.deb --repo smolkov/sprcmtrd
+gh attestation verify sprcmtrd_1.1.1-1_amd64.deb --repo smolkov/sprcmtrd
 ```
 
 **Debian / Ubuntu:** the package installs the binary, the documentation and
 tab completion for bash, zsh and fish:
 
 ```sh
-sudo apt install ./sprcmtrd_1.1.0-1_amd64.deb     # arm64 for aarch64
+sudo apt install ./sprcmtrd_1.1.1-1_amd64.deb     # arm64 for aarch64
 ```
 
 **With Cargo** (Rust 1.88 or newer), from the repository or a checkout:
 
 ```sh
-cargo install --git https://github.com/smolkov/sprcmtrd --locked
-cargo install --path . --locked
+cargo install --git https://github.com/smolkov/sprcmtrd --locked sprcmtrd
+cargo install --path crates/sprcmtrd --locked
 ```
 
 or build and run from the repository:

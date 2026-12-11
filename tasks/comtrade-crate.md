@@ -2,7 +2,9 @@
 
 - **Issue:** none, from `todo.md` ("Make `comtrade` its own crate in a
   workspace (`sprcmtrd-comtrade`)", under Refactoring / Library)
-- **Status:** planned, waiting for approval
+- **Status:** dropped: replaced by
+  [RFC 0004](../rfcs/0004-workspace-core-crate.md), one library crate
+  `sprcmtrd-core`
 
 ## Goal
 

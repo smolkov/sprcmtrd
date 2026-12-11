@@ -65,7 +65,7 @@ format-clippy:
   extends: .cargo-cache
   script:
     - rustup component add rustfmt clippy
-    - cargo fmt --check
+    - cargo fmt --all --check
     - cargo clippy --locked --all-targets -- -D warnings
 
 test:
