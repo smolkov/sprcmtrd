@@ -13,28 +13,12 @@ use ratatui::widgets::canvas::{Canvas, Circle, Line as CanvasLine};
 
 use super::{centered, overlay_block, scrolled_text};
 use crate::analysis::Complex;
-use crate::analysis::harmonics::{self, Spectrum};
-use crate::analysis::impedance::{Quantity, unit_factor};
-use crate::analysis::sequence;
-use crate::comtrade::AnalogChannel;
-use crate::format::{si, table, time};
+use crate::format::time;
 use crate::tui::app::App;
-use crate::view::Recording;
-
-/// Highest harmonic order with a column of its own (the harmonics view
-/// shows 1 … 9 too); the THD covers all orders below half the sample rate.
-const SHOWN_ORDERS: usize = 9;
+use crate::view::phasors::Phasors;
 
 /// Smallest inner overlay size that has room for the diagram above the text.
 const DIAGRAM_MIN: (u16, u16) = (60, 16);
-
-/// A shown analog channel and its spectrum at the cursor.
-struct Row<'a> {
-    /// Position among the analog channels (for its color).
-    index: usize,
-    ch: &'a AnalogChannel,
-    spectrum: Option<Spectrum>,
-}
 
 /// Draws the overlay.
 pub fn render(f: &mut Frame, area: Rect, app: &App, scroll: u16) {
@@ -42,25 +26,22 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, scroll: u16) {
         overlay_block(f, centered(area, 85, 85), app, "Phasors");
         return;
     };
-    let data = &rec.data;
-    let end = data.index_at(rec.cursor).unwrap_or(0);
-    let length = rec.rms_seconds(end);
     let span = rec.view.1 - rec.view.0;
-    let title = format!("Phasors at {}", time(data.time()[end], span));
-    let inner = overlay_block(f, centered(area, 85, 85), app, &title);
-    if length <= 0.0 {
+    let Some(phasors) = rec.phasors(app.side) else {
+        let title = format!("Phasors at {}", time(rec.cursor, span));
+        overlay_block(f, centered(area, 85, 85), app, &title);
         return;
-    }
-    let frequency = 1.0 / length;
-    let rows = spectra(rec, end, frequency, app);
+    };
+    let title = format!("Phasors at {}", time(phasors.time, span));
+    let inner = overlay_block(f, centered(area, 85, 85), app, &title);
 
-    let sections = text(rec, &rows, frequency, app);
+    let sections = text(&phasors, app);
     if inner.width >= DIAGRAM_MIN.0 && inner.height >= DIAGRAM_MIN.1 {
         let [top, rest] = Layout::vertical([Constraint::Length(inner.height / 2), Constraint::Min(0)]).areas(inner);
         // About square: a cell is twice as high as wide, a braille dot square.
         let width = (top.height * 2).min(top.width / 2);
         let [diagram, beside] = Layout::horizontal([Constraint::Length(width + 1), Constraint::Min(0)]).areas(top);
-        draw_diagram(f, Rect { width, ..diagram }, app, &rows);
+        draw_diagram(f, Rect { width, ..diagram }, app, &phasors);
         // The first sections that fit go beside the diagram; the others
         // scroll below it.
         let mut fit = 0;
@@ -86,54 +67,14 @@ fn joined(sections: &[Vec<Line<'static>>]) -> Vec<Line<'static>> {
     out
 }
 
-/// The spectra of the shown analog channels over one cycle of `frequency`
-/// ending at sample `end`.
-fn spectra<'a>(rec: &'a Recording, end: usize, frequency: f64, app: &App) -> Vec<Row<'a>> {
-    let max_order = rec.max_order();
-    rec.data
-        .analog_channels()
-        .enumerate()
-        .filter(|(i, _)| rec.visible_analog.get(*i).copied().unwrap_or(false))
-        .map(|(index, ch)| Row {
-            index,
-            ch,
-            spectrum: harmonics::spectrum_fitted(ch, rec.data.time(), end, (frequency, 1.0), max_order, app.side).ok(),
-        })
-        .collect()
-}
-
-/// Angle of the first shown channel with a fundamental: the reference.
-fn reference(rows: &[Row]) -> f64 {
-    rows.iter()
-        .filter_map(|r| r.spectrum.as_ref())
-        .find(|s| s.fundamental.abs() > 0.0)
-        .map_or(0.0, |s| s.fundamental.arg())
-}
-
-/// The color of a channel, as in the plots.
-fn color(app: &App, row: &Row) -> Color {
-    app.theme.channel(&row.ch.info.phase, row.index)
-}
-
 /// The phasor diagram: one line from the origin per channel, each quantity
 /// (voltages, currents, others) scaled to its largest, so both are visible.
-fn draw_diagram(f: &mut Frame, area: Rect, app: &App, rows: &[Row]) {
+fn draw_diagram(f: &mut Frame, area: Rect, app: &App, phasors: &Phasors) {
     let theme = &app.theme;
-    let turn = Complex::from_polar(1.0, -reference(rows));
-    let kind = |r: &Row| unit_factor(&r.ch.info.unit).map(|(q, _)| q);
-    let largest = |q: Option<Quantity>| {
-        rows.iter()
-            .filter(|r| kind(r) == q)
-            .filter_map(|r| r.spectrum.as_ref().map(|s| s.fundamental.abs()))
-            .fold(0.0, f64::max)
-    };
-    let tips: Vec<(Complex, Color, String)> = rows
-        .iter()
-        .filter_map(|r| {
-            let p = r.spectrum.as_ref()?.fundamental;
-            let scale = largest(kind(r));
-            (scale > 0.0 && p.abs() > 0.0).then(|| ((p * turn).scale(1.0 / scale), color(app, r), r.ch.info.id.clone()))
-        })
+    let tips: Vec<(Complex, Color, String)> = phasors
+        .tips()
+        .into_iter()
+        .map(|t| (t.at, theme.channel(&t.phase, t.index), t.id))
         .collect();
     let axes = theme.muted;
     // A little room for the names at the tips.
@@ -174,121 +115,24 @@ fn draw_diagram(f: &mut Frame, area: Rect, app: &App, rows: &[Row]) {
 
 /// The text in sections: header and phasor table, symmetrical components
 /// (empty without a group), harmonics.
-fn text(rec: &Recording, rows: &[Row], frequency: f64, app: &App) -> [Vec<Line<'static>>; 3] {
-    let reference = reference(rows);
-    let reference_id = rows
-        .iter()
-        .find(|r| r.spectrum.as_ref().is_some_and(|s| s.fundamental.abs() > 0.0))
-        .map_or("-".to_owned(), |r| r.ch.info.id.clone());
-    let mut lines = vec![Line::styled(
-        format!(
-            "1 cycle at {frequency:.3} Hz · angles to {reference_id} · {}",
-            app.side.name()
-        ),
-        app.theme.muted(),
-    )];
-    if rows.is_empty() {
-        lines.push(Line::raw("No analog channel shown."));
-        return [lines, Vec::new(), Vec::new()];
-    }
-    let section = |lines: &mut Vec<Line<'static>>, title: &str, body: String| {
-        if !lines.is_empty() {
-            lines.push(Line::raw(""));
-        }
-        lines.push(Line::styled(title.to_owned(), app.theme.accent()));
+fn text(phasors: &Phasors, app: &App) -> [Vec<Line<'static>>; 3] {
+    let section = |title: &str, body: String| {
+        let mut lines = vec![Line::styled(title.to_owned(), app.theme.accent())];
         lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
+        lines
     };
-
-    let missing = || "-".to_owned();
-    let phasor_rows: Vec<Vec<String>> = rows
-        .iter()
-        .map(|r| {
-            let s = r.spectrum.as_ref();
-            vec![
-                r.ch.info.id.clone(),
-                r.ch.info.unit.clone(),
-                s.map_or_else(missing, |s| si(s.fundamental_rms())),
-                s.filter(|s| s.fundamental.abs() > 0.0)
-                    .map_or_else(missing, |s| format!("{:.1}°", angle(s.fundamental.arg() - reference))),
-            ]
-        })
-        .collect();
-    section(
-        &mut lines,
-        "Fundamental",
-        table(&["channel", "unit", "RMS", "angle"], &phasor_rows),
-    );
-
-    let infos: Vec<_> = rows.iter().map(|r| &r.ch.info).collect();
-    let groups = sequence::groups(&infos);
-    let mut sequences = Vec::new();
-    if !groups.is_empty() {
-        let seq_rows: Vec<Vec<String>> = groups
-            .iter()
-            .map(|g| {
-                let ids = g.phases.map(|i| rows[i].ch.info.id.as_str()).join(" ");
-                let phasors = g.phases.map(|i| rows[i].spectrum.as_ref().map(|s| s.fundamental));
-                match phasors {
-                    [Some(a), Some(b), Some(c)] => {
-                        let s = sequence::symmetrical(a, b, c);
-                        // Below 1e-6 of the largest: residue of integer
-                        // samples, shown as 0 (as `trend`).
-                        let largest = s.positive.abs().max(s.negative.abs()).max(s.zero.abs());
-                        let rms = |p: Complex| {
-                            if p.abs() < 1e-6 * largest {
-                                "0".to_owned()
-                            } else {
-                                si(p.abs() * std::f64::consts::FRAC_1_SQRT_2)
-                            }
-                        };
-                        vec![
-                            ids,
-                            g.unit.clone(),
-                            rms(s.positive),
-                            rms(s.negative),
-                            rms(s.zero),
-                            s.unbalance().map_or_else(missing, |u| format!("{u:.1} %")),
-                        ]
-                    }
-                    _ => vec![ids, g.unit.clone(), missing(), missing(), missing(), missing()],
-                }
-            })
-            .collect();
-        section(
-            &mut sequences,
-            "Symmetrical components",
-            table(&["group", "unit", "+", "-", "0", "-/+"], &seq_rows),
-        );
+    let mut first = vec![Line::styled(phasors.heading(), app.theme.muted())];
+    if phasors.is_empty() {
+        first.push(Line::raw("No analog channel shown."));
+        return [first, Vec::new(), Vec::new()];
     }
-
-    let orders = rec.max_order().min(SHOWN_ORDERS);
-    let mut header = vec!["channel".to_owned(), format!("THD 2–{}", rec.max_order())];
-    header.extend((2..=orders).map(|h| h.to_string()));
-    let percent = |p: Option<f64>| p.map_or_else(missing, |p| format!("{p:.1}"));
-    let harmonic_rows: Vec<Vec<String>> = rows
-        .iter()
-        .map(|r| {
-            let s = r.spectrum.as_ref();
-            let mut row = vec![r.ch.info.id.clone(), percent(s.and_then(Spectrum::thd))];
-            row.extend((2..=orders).map(|h| percent(s.and_then(|s| s.percent(h)))));
-            row
-        })
-        .collect();
-    let names: Vec<&str> = header.iter().map(String::as_str).collect();
-    let mut harmonics = Vec::new();
-    section(
-        &mut harmonics,
-        "Harmonics in % of the fundamental",
-        table(&names, &harmonic_rows),
-    );
-    [lines, sequences, harmonics]
-}
-
-/// `radians` in degrees in (-180, 180], 0 for float residue.
-fn angle(radians: f64) -> f64 {
-    let mut a = (radians.to_degrees() + 180.0).rem_euclid(360.0) - 180.0;
-    if a <= -180.0 {
-        a += 360.0;
-    }
-    if a.abs() < 0.05 { 0.0 } else { a }
+    first.push(Line::raw(""));
+    first.extend(section("Fundamental", phasors.fundamentals()));
+    [
+        first,
+        phasors
+            .sequences()
+            .map_or_else(Vec::new, |t| section("Symmetrical components", t)),
+        section("Harmonics in % of the fundamental", phasors.harmonics()),
+    ]
 }

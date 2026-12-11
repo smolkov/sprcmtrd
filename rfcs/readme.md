@@ -14,7 +14,7 @@ predictable for everyone involved.
 | [0003](0003-release-crates-io.md) | Publish on crates.io from the release workflow | done |
 | [0004](0004-workspace-core-crate.md) | Workspace with `sprcmtrd-core` and `sprcmtrd` | done |
 | [0005](0005-smart-picker-search.md) | Smart search in the file picker | done |
-| [0006](0006-egui-interface.md) | Desktop viewer with egui | draft |
+| [0006](0006-egui-interface.md) | Desktop viewer with egui | accepted |
 | [0007](0007-dioxus-interface.md) | One app for desktop and Android with Dioxus | draft |
 
 

@@ -1,8 +1,8 @@
 //! Summary of a recording's configuration, shared by `info`, `view` and the
 //! TUI info overlay.
 
-use super::{rate, si, time, trim_float};
-use crate::comtrade::Config;
+use super::{key_values, rate, si, table, time, trim_float};
+use crate::comtrade::{Comtrade, Config};
 
 /// Key/value summary of a configuration, shared by `info`, `view` and the TUI.
 pub fn summary(file: &str, c: &Config) -> Vec<(&'static str, String)> {
@@ -101,4 +101,25 @@ pub fn binary_rows(c: &Config) -> (Vec<&'static str>, Vec<Vec<String>>) {
         })
         .collect();
     (headers, rows)
+}
+
+/// Everything about a recording as text: sections with a title (the first has
+/// none), for an info overlay or window.
+pub fn sections(data: &Comtrade) -> Vec<(Option<&'static str>, String)> {
+    let c = &data.config;
+    let mut out = vec![(None, key_values(&summary(&data.name(), c)))];
+    if !c.analog.is_empty() {
+        let (headers, rows) = analog_rows(c);
+        out.push((Some("Analog channels"), table(&headers, &rows)));
+    }
+    if !c.binary.is_empty() {
+        let (headers, rows) = binary_rows(c);
+        out.push((Some("Binary channels"), table(&headers, &rows)));
+    }
+    for (title, text) in [("Header (.hdr)", &data.header), ("Information (.inf)", &data.info)] {
+        if let Some(text) = text.as_ref().filter(|t| !t.trim().is_empty()) {
+            out.push((Some(title), text.clone()));
+        }
+    }
+    out
 }

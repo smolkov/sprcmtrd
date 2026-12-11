@@ -34,6 +34,13 @@ cargo build --release
 ./target/release/sprcmtrd
 ```
 
+**Desktop viewer:** `sprcmtrd-egui` shows recordings in a window (see [Desktop viewer](desktop.md)). It is in its
+own archive, `sprcmtrd-egui-vX.Y.Z-…`, or with Cargo (Rust 1.95 or newer):
+
+```sh
+cargo install --git https://github.com/smolkov/sprcmtrd --locked sprcmtrd-egui
+```
+
 ## Shell completion
 
 Tab completion offers subcommands, options and the COMTRADE recordings in the

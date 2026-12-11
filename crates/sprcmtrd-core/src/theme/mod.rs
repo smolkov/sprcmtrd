@@ -1,7 +1,6 @@
 //! Color themes as TOML files: the built-in ones compiled in from
-//! `src/term/themes/*.toml`, the user's in `<config dir>/themes/<name>.toml`.
-//! Both the TUI (colors) and the commands (`themes`, the dark or light
-//! output colors) use them, so they live here and not in `tui`.
+//! `src/theme/*.toml`, the user's in `<config dir>/themes/<name>.toml`. Every
+//! interface uses the same ones and turns the [`Color`]s into its own.
 //!
 //! ```toml
 //! kind = "dark"              # dark | light
@@ -20,13 +19,85 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
-use anyhow::{Context as _, bail};
-use ratatui::style::{Color, Modifier};
 use serde::Deserialize;
 
-use super::ThemeKind;
+pub use color::{Ansi, Color, Modifier, ThemeKind};
+
+mod color;
+
+/// Why a theme can't be used. The messages include the cause.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// There is no theme of that name.
+    #[error("unknown theme '{name}' (available: {available})")]
+    Unknown {
+        /// The name.
+        name: String,
+        /// The names there are.
+        available: String,
+    },
+    /// A file can't be read.
+    #[error("reading {path}: {cause}")]
+    Read {
+        /// The file.
+        path: String,
+        /// Why not.
+        cause: std::io::Error,
+    },
+    /// A file has an error.
+    #[error("invalid {origin}: {cause}")]
+    Invalid {
+        /// The file or built-in theme.
+        origin: String,
+        /// The error.
+        cause: String,
+    },
+    /// The theme it extends can't be used.
+    #[error("theme {origin} extends '{parent}': {cause}")]
+    Extends {
+        /// The file or built-in theme.
+        origin: String,
+        /// What it extends.
+        parent: String,
+        /// The error in that.
+        cause: Box<Error>,
+    },
+    /// Themes extend each other.
+    #[error("theme '{0}': extends goes in a circle")]
+    Circle(String),
+    /// A role has no color.
+    #[error("no color for {0}")]
+    Missing(String),
+    /// Neither the theme nor what it extends says its kind.
+    #[error("no kind (dark or light)")]
+    NoKind,
+}
+
+/// `theme` in the configuration file `path`, `None` when there is no file or
+/// it has none. Only that is read: an error elsewhere doesn't matter, unless
+/// the file isn't TOML.
+pub fn configured(path: &Path) -> Result<Option<String>, Error> {
+    #[derive(Deserialize)]
+    struct Config {
+        theme: Option<String>,
+    }
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(cause) => {
+            return Err(Error::Read {
+                path: format!("config {}", path.display()),
+                cause,
+            });
+        }
+    };
+    let config: Config = toml::from_str(&text).map_err(|e| Error::Invalid {
+        origin: format!("config {}", path.display()),
+        cause: e.to_string(),
+    })?;
+    Ok(config.theme)
+}
 
 /// The built-in themes in the order `T` goes through them.
 const BUILTIN: &[(&str, &str)] = &[
@@ -152,6 +223,18 @@ impl Colors {
     }
 }
 
+/// Position in [`Colors::phase`] of a channel's phase, `None` when it isn't
+/// known (then the channel takes a color of the palette).
+pub fn phase_index(phase: &str) -> Option<usize> {
+    match phase.trim().to_ascii_uppercase().as_str() {
+        "A" | "L1" | "R" => Some(0),
+        "B" | "L2" | "S" => Some(1),
+        "C" | "L3" | "T" => Some(2),
+        "N" | "E" | "G" => Some(3),
+        _ => None,
+    }
+}
+
 /// Text modifiers of the roles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Styles {
@@ -187,9 +270,7 @@ impl ThemeSpec {
     /// colors, for terminals without truecolor.
     pub fn to_256_colors(mut self) -> Self {
         for c in self.colors.all_mut() {
-            if let Color::Rgb(r, g, b) = *c {
-                *c = Color::Indexed(nearest_256(r, g, b));
-            }
+            *c = c.to_256();
         }
         self
     }
@@ -198,12 +279,7 @@ impl ThemeSpec {
     pub fn to_toml(&self) -> String {
         let c = &self.colors;
         let s = &self.styles;
-        let list = |colors: &[Color]| {
-            colors
-                .iter()
-                .map(|&c| format!("\"{}\"", color_name(c)))
-                .collect::<Vec<_>>()
-        };
+        let list = |colors: &[Color]| colors.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>();
         let mut out = format!("kind = \"{}\"\n\n[colors]\n", self.kind.name());
         for (name, color) in [
             ("background", c.background),
@@ -213,7 +289,7 @@ impl ThemeSpec {
             ("accent", c.accent),
             ("selection", c.selection),
         ] {
-            let _ = writeln!(out, "{name} = \"{}\"", color_name(color));
+            let _ = writeln!(out, "{name} = \"{}\"", color);
         }
         let _ = writeln!(out, "plot_shades = [{}]", list(&c.plot_shades).join(", "));
         for (name, color) in [
@@ -222,7 +298,7 @@ impl ThemeSpec {
             ("trigger", c.trigger),
             ("cursor", c.cursor),
         ] {
-            let _ = writeln!(out, "{name} = \"{}\"", color_name(color));
+            let _ = writeln!(out, "{name} = \"{}\"", color);
         }
         let _ = writeln!(out, "phase = [{}]", list(&c.phase).join(", "));
         let _ = writeln!(out, "palette = [{}]", list(&c.palette).join(", "));
@@ -243,55 +319,6 @@ impl ThemeSpec {
             let _ = writeln!(out, "{name} = [{}]", names.join(", "));
         }
         out
-    }
-}
-
-/// `true` when the terminal says it shows 24-bit colors (`COLORTERM`).
-pub fn truecolor() -> bool {
-    std::env::var("COLORTERM").is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "truecolor" | "24bit"))
-}
-
-/// Nearest color of the 6×6×6 cube and the gray ramp (16-255); the first 16
-/// are left out because the terminal's scheme defines them.
-fn nearest_256(r: u8, g: u8, b: u8) -> u8 {
-    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
-    let dist = |(r2, g2, b2): (u8, u8, u8)| {
-        let d = |a: u8, b: u8| (i32::from(a) - i32::from(b)).pow(2);
-        d(r, r2) + d(g, g2) + d(b, b2)
-    };
-    let level = |v: u8| {
-        (0..6)
-            .min_by_key(|&i| (i32::from(LEVELS[i]) - i32::from(v)).abs())
-            .expect("six levels")
-    };
-    let (ri, gi, bi) = (level(r), level(g), level(b));
-    let cube = 16 + 36 * ri + 6 * gi + bi;
-    let cube_dist = dist((LEVELS[ri], LEVELS[gi], LEVELS[bi]));
-    let (gray, gray_dist) = (0..24)
-        .map(|i| {
-            let v = 8 + 10 * i as u8;
-            (232 + i, dist((v, v, v)))
-        })
-        .min_by_key(|&(_, d)| d)
-        .expect("24 grays");
-    if gray_dist < cube_dist { gray as u8 } else { cube as u8 }
-}
-
-/// A color as theme files write it: `#rrggbb`, an index or a kebab-case name.
-fn color_name(c: Color) -> String {
-    match c {
-        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
-        Color::Indexed(i) => i.to_string(),
-        named => {
-            let mut out = String::new();
-            for (i, ch) in named.to_string().chars().enumerate() {
-                if ch.is_ascii_uppercase() && i > 0 {
-                    out.push('-');
-                }
-                out.push(ch.to_ascii_lowercase());
-            }
-            out
-        }
     }
 }
 
@@ -364,13 +391,13 @@ const COLOR_ROLES: [&str; 10] = [
     "cursor",
 ];
 
-fn parse_color(role: &str, s: &str) -> anyhow::Result<Color> {
-    Color::from_str(s.trim()).map_err(|_| {
-        anyhow::anyhow!("invalid color \"{s}\" for {role} (use \"#rrggbb\", an ANSI name, 0-255 or \"reset\")")
-    })
+fn parse_color(role: &str, s: &str) -> Result<Color, String> {
+    s.trim()
+        .parse()
+        .map_err(|_| format!("invalid color \"{s}\" for {role} (use \"#rrggbb\", an ANSI name, 0-255 or \"reset\")"))
 }
 
-fn parse_colors<const N: usize>(role: &str, list: Option<[String; N]>) -> anyhow::Result<Option<[Color; N]>> {
+fn parse_colors<const N: usize>(role: &str, list: Option<[String; N]>) -> Result<Option<[Color; N]>, String> {
     let Some(list) = list else {
         return Ok(None);
     };
@@ -382,7 +409,7 @@ fn parse_colors<const N: usize>(role: &str, list: Option<[String; N]>) -> anyhow
 }
 
 impl ThemeFile {
-    fn partial(self) -> anyhow::Result<Partial> {
+    fn partial(self) -> Result<Partial, String> {
         let c = self.colors;
         let singles = [
             c.background,
@@ -431,15 +458,15 @@ impl Partial {
         self.border = self.border.or(parent.border);
     }
 
-    fn complete(self) -> anyhow::Result<ThemeSpec> {
-        let missing = |role: &str| anyhow::anyhow!("no color for {role}");
+    fn complete(self) -> Result<ThemeSpec, Error> {
+        let missing = |role: &str| Error::Missing(role.to_owned());
         let mut c = [Color::Reset; 10];
         for ((out, value), role) in c.iter_mut().zip(self.colors).zip(COLOR_ROLES) {
             *out = value.ok_or_else(|| missing(role))?;
         }
         let [title, accent, selection, warning, error, muted] = self.styles.map(Option::unwrap_or_default);
         Ok(ThemeSpec {
-            kind: self.kind.context("no kind (dark or light)")?,
+            kind: self.kind.ok_or(Error::NoKind)?,
             colors: Colors {
                 background: c[0],
                 text: c[1],
@@ -508,7 +535,7 @@ impl Catalog {
     pub fn builtin(name: &str) -> ThemeSpec {
         Self::default()
             .load(name)
-            .unwrap_or_else(|e| panic!("built-in theme {name}: {e:#}"))
+            .unwrap_or_else(|e| panic!("built-in theme {name}: {e}"))
     }
 
     /// The built-in themes in their order, then the user's other themes by
@@ -561,7 +588,7 @@ impl Catalog {
 
     /// Loads theme `name`: the user's file when there is one, else the
     /// built-in. An unknown name is an error that lists the names.
-    pub fn load(&self, name: &str) -> anyhow::Result<ThemeSpec> {
+    pub fn load(&self, name: &str) -> Result<ThemeSpec, Error> {
         self.resolve(name, false, 0)?.complete()
     }
 
@@ -582,37 +609,53 @@ impl Catalog {
 
     /// The theme's text and a name for its errors: the user's file, or the
     /// built-in when `builtin_only` or there is no file.
-    fn text(&self, name: &str, builtin_only: bool) -> anyhow::Result<(String, String)> {
+    fn text(&self, name: &str, builtin_only: bool) -> Result<(String, String), Error> {
         if !builtin_only && let Some((_, path)) = self.user_files().into_iter().find(|(n, _)| n == name) {
-            let text = std::fs::read_to_string(&path).with_context(|| format!("reading theme {}", path.display()))?;
-            return Ok((text, path.display().to_string()));
+            return match std::fs::read_to_string(&path) {
+                Ok(text) => Ok((text, path.display().to_string())),
+                Err(cause) => Err(Error::Read {
+                    path: format!("theme {}", path.display()),
+                    cause,
+                }),
+            };
         }
         match BUILTIN.iter().find(|(n, _)| *n == name) {
             Some((_, text)) => Ok(((*text).to_owned(), format!("built-in theme {name}"))),
-            None => bail!("unknown theme '{name}' (available: {})", self.names().join(", ")),
+            None => Err(Error::Unknown {
+                name: name.to_owned(),
+                available: self.names().join(", "),
+            }),
         }
     }
 
     /// Reads theme `name` and fills it from its parent: `extends`, else the
     /// built-in theme of its kind. `extends` naming the theme itself means
     /// the built-in one, so a user file can change a built-in theme.
-    fn resolve(&self, name: &str, builtin_only: bool, depth: usize) -> anyhow::Result<Partial> {
+    fn resolve(&self, name: &str, builtin_only: bool, depth: usize) -> Result<Partial, Error> {
         if depth > MAX_DEPTH {
-            bail!("theme '{name}': extends goes in a circle");
+            return Err(Error::Circle(name.to_owned()));
         }
         let (text, origin) = self.text(name, builtin_only)?;
-        let file: ThemeFile = toml::from_str(&text).with_context(|| format!("invalid theme {origin}"))?;
+        let invalid = |cause: String| Error::Invalid {
+            origin: format!("theme {origin}"),
+            cause,
+        };
+        let file: ThemeFile = toml::from_str(&text).map_err(|e| invalid(e.to_string()))?;
         let extends = file.extends.clone();
-        let mut partial = file.partial().with_context(|| format!("invalid theme {origin}"))?;
+        let mut partial = file.partial().map_err(invalid)?;
         let parent = match extends {
             Some(parent) => Some(
                 self.resolve(&parent, builtin_only || parent == name, depth + 1)
-                    .with_context(|| format!("theme {origin} extends '{parent}'"))?,
+                    .map_err(|e| Error::Extends {
+                        origin: origin.clone(),
+                        parent: parent.clone(),
+                        cause: Box::new(e),
+                    })?,
             ),
             None => {
                 let kind = partial
                     .kind
-                    .with_context(|| format!("invalid theme {origin}: kind (dark or light) is missing"))?;
+                    .ok_or_else(|| invalid("kind (dark or light) is missing".into()))?;
                 let base = kind.name();
                 // The built-in dark and light themes are complete.
                 (!(builtin_only && name == base))
@@ -632,7 +675,7 @@ mod tests {
     use super::*;
 
     fn rgb(s: &str) -> Color {
-        Color::from_str(s).unwrap()
+        s.parse().unwrap()
     }
 
     fn write(dir: &Path, name: &str, text: &str) {
@@ -656,18 +699,21 @@ mod tests {
     fn dark_and_light_keep_their_ansi_colors() {
         let dark = Catalog::builtin("dark");
         assert_eq!(dark.kind, ThemeKind::Dark);
-        assert_eq!(dark.colors.background, Color::Black);
-        assert_eq!(dark.colors.border, Color::Gray);
-        assert_eq!(dark.colors.plot_shades, [Color::Indexed(234), Color::Black]);
-        assert_eq!(dark.colors.error, Color::LightRed);
+        assert_eq!(dark.colors.background, Color::Ansi(Ansi::Black));
+        assert_eq!(dark.colors.border, Color::Ansi(Ansi::Gray));
+        assert_eq!(dark.colors.plot_shades, [Color::Indexed(234), Color::Ansi(Ansi::Black)]);
+        assert_eq!(dark.colors.error, Color::Ansi(Ansi::LightRed));
         assert_eq!(dark.border, Border::Plain);
         assert_eq!(dark.styles.accent, Modifier::BOLD);
         assert_eq!(dark.styles.muted, Modifier::empty());
         let light = Catalog::builtin("light");
         assert_eq!(light.kind, ThemeKind::Light);
-        assert_eq!(light.colors.selection, Color::Gray);
-        assert_eq!(light.colors.muted, Color::DarkGray);
-        assert_eq!(light.colors.plot_shades, [Color::White, Color::Indexed(254)]);
+        assert_eq!(light.colors.selection, Color::Ansi(Ansi::Gray));
+        assert_eq!(light.colors.muted, Color::Ansi(Ansi::DarkGray));
+        assert_eq!(
+            light.colors.plot_shades,
+            [Color::Ansi(Ansi::White), Color::Indexed(254)]
+        );
     }
 
     #[test]
@@ -712,8 +758,8 @@ mod tests {
         assert_eq!(mine.kind, ThemeKind::Dark);
 
         let small = cat.load("small").unwrap();
-        assert_eq!(small.colors.accent, Color::Red);
-        assert_eq!(small.colors.background, Color::White);
+        assert_eq!(small.colors.accent, Color::Ansi(Ansi::Red));
+        assert_eq!(small.colors.background, Color::Ansi(Ansi::White));
     }
 
     #[test]
@@ -734,7 +780,7 @@ mod tests {
         write(dir.path(), "b", "extends = \"a\"\n");
         write(dir.path(), "missing", "extends = \"nope\"\n");
         let cat = Catalog::new(Some(dir.path().to_owned()));
-        let err = |name: &str| format!("{:#}", cat.load(name).unwrap_err());
+        let err = |name: &str| format!("{}", cat.load(name).unwrap_err());
 
         let e = err("unknown-key");
         assert!(e.contains("unknown-key.toml") && e.contains("accnt"), "{e}");
@@ -744,7 +790,7 @@ mod tests {
         assert!(err("a").contains("circle"));
         let e = err("missing");
         assert!(e.contains("unknown theme 'nope'") && e.contains("tokyonight"), "{e}");
-        let e = format!("{:#}", Catalog::default().load("nordd").unwrap_err());
+        let e = format!("{}", Catalog::default().load("nordd").unwrap_err());
         assert!(e.contains("available: dark, light, atom-one-dark"), "{e}");
     }
 
@@ -763,11 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_rgb_to_256_colors() {
-        assert_eq!(nearest_256(0, 0, 0), 16);
-        assert_eq!(nearest_256(255, 255, 255), 231);
-        assert_eq!(nearest_256(0x1a, 0x1b, 0x26), 234);
-        assert_eq!(nearest_256(0x7a, 0xa2, 0xf7), 111);
+    fn maps_a_theme_to_256_colors() {
         let t = Catalog::builtin("tokyonight").to_256_colors();
         assert!(matches!(t.colors.background, Color::Indexed(_)));
         // ANSI colors stay as they are.
@@ -775,11 +817,16 @@ mod tests {
     }
 
     #[test]
-    fn writes_color_names_in_kebab_case() {
-        assert_eq!(color_name(Color::LightRed), "light-red");
-        assert_eq!(color_name(Color::DarkGray), "dark-gray");
-        assert_eq!(color_name(Color::Indexed(234)), "234");
-        assert_eq!(color_name(Color::Rgb(26, 27, 38)), "#1a1b26");
-        assert_eq!(Color::from_str("dark-gray").unwrap(), Color::DarkGray);
+    fn reads_the_theme_of_a_configuration_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert_eq!(configured(&path).unwrap(), None);
+        // The rest of the file doesn't matter.
+        std::fs::write(&path, "theme = \"nord\"\n[keys]\nquit = [\"x\"]\n[other]\n").unwrap();
+        assert_eq!(configured(&path).unwrap().as_deref(), Some("nord"));
+        std::fs::write(&path, "[keys]\n").unwrap();
+        assert_eq!(configured(&path).unwrap(), None);
+        std::fs::write(&path, "theme = [").unwrap();
+        assert!(configured(&path).unwrap_err().to_string().contains("config.toml"));
     }
 }

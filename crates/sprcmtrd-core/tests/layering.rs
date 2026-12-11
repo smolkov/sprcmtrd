@@ -12,6 +12,7 @@ const DEPENDENCIES: &[&str] = &[
     "serde",
     "serde_json",
     "thiserror",
+    "toml",
     "tracing",
 ];
 
@@ -22,7 +23,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("analysis", &["comtrade"]),
     ("format", &["comtrade"]),
     ("select", &["analysis", "comtrade", "format"]),
-    ("view", &["analysis", "comtrade", "error"]),
+    ("theme", &[]),
+    ("view", &["analysis", "comtrade", "error", "format"]),
 ];
 
 fn root() -> &'static Path {

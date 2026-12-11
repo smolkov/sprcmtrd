@@ -84,7 +84,10 @@ The `frequency` items, the `harmonics` window and the TUI overlay were built in 
 
 ## egui ui ideas
 
-* [ ] Desktop viewer `sprcmtrd-egui` with what the TUI does. See `rfcs/0006-egui-interface.md` (draft).
+* [x] Desktop viewer `sprcmtrd-egui` with what the TUI does. See `rfcs/0006-egui-interface.md`.
+* [ ] Try `sprcmtrd-egui` on Windows, macOS and over RDP; with trouble with OpenGL there, `wgpu` instead of `glow`.
+* [ ] `sprcmtrd-egui`: dropping files on Wayland (needs a newer `winit`), names in other scripts (eframe `system_fonts`).
+* [ ] `sprcmtrd-egui` on GitLab (MinGW).
 
 ## Dioxus ui ideas
 

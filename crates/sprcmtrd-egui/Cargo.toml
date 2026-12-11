@@ -1,0 +1,27 @@
+[package]
+name = "sprcmtrd-egui"
+version.workspace = true
+edition.workspace = true
+# Newer than the other crates: egui needs it.
+rust-version = "1.95"
+authors.workspace = true
+description = "Desktop viewer for COMTRADE (IEEE C37.111) power system recordings"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+# Not on crates.io: install from git or from a release archive.
+publish = false
+
+[dependencies]
+sprcmtrd-core.workspace = true
+clap = { version = "4.5", features = ["derive"] }
+dirs = "7"
+# No `accesskit`: its dependencies have advisories (unmaintained crates).
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_plot = { version = "0.39", default-features = false }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", default-features = false }
+tempfile.workspace = true

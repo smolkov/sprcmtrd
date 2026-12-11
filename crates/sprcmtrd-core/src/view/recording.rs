@@ -213,15 +213,20 @@ impl Recording {
     /// middle when the cursor is outside.
     pub fn zoom(&mut self, factor: f64) {
         let (a, b) = self.view;
-        let span = b - a;
-        let new_span = span * factor;
         let anchor = if (a..=b).contains(&self.cursor) {
             self.cursor
         } else {
             (a + b) / 2.0
         };
-        let start = anchor - (anchor - a) * factor;
-        self.view = (start, start + new_span);
+        self.zoom_at(factor, anchor);
+    }
+
+    /// Scales the time window by `factor` around `time`, which keeps its
+    /// place in the window.
+    pub fn zoom_at(&mut self, factor: f64, time: f64) {
+        let (a, b) = self.view;
+        let start = time - (time - a) * factor;
+        self.view = (start, start + (b - a) * factor);
         self.clamp_view();
     }
 
@@ -330,6 +335,21 @@ pub(super) mod tests {
         assert!(close(rec.view, (a, b)));
         rec.zoom(1e-12);
         assert!((rec.view.1 - rec.view.0 - rec.min_span()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn zoom_at_keeps_that_time_in_place() {
+        let mut rec = recording();
+        let (a, b) = rec.view;
+        let t = a + 0.25 * (b - a);
+        rec.zoom_at(0.5, t);
+        let (c, d) = rec.view;
+        assert!(((t - c) / (d - c) - 0.25).abs() < 1e-9);
+        assert!((d - c - (b - a) / 2.0).abs() < 1e-9);
+        // The cursor doesn't move, also when it is outside.
+        assert_eq!(rec.cursor, 0.0);
+        rec.zoom_at(1e6, t);
+        assert!(close(rec.view, (a, b)));
     }
 
     #[test]

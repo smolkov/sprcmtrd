@@ -1,6 +1,7 @@
 //! TUI state, actions and key handling.
 
 use std::cell::Cell;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,12 +16,14 @@ use super::picker::scan;
 use super::theme::Theme;
 use crate::analysis::rms::Dc;
 use crate::args::ThemeChoice;
-use crate::comtrade::{Comtrade, Side};
+use crate::comtrade::Comtrade;
 use crate::config::AppConfig;
 use crate::context::Context;
 use crate::format;
-use crate::term::themes::{self, Catalog};
-use crate::view::{Picker, PickerEntry, PlotView, Recording};
+use crate::term;
+use crate::theme::Catalog;
+use crate::view::viewer::{Cycle, moved};
+use crate::view::{Notice, Picker, PickerEntry, PlotView, Viewer, ViewerError};
 
 /// Which pane has the keyboard focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,8 +112,11 @@ impl ConfigState {
     }
 }
 
-/// The whole TUI state.
+/// The whole TUI state. The state every viewer has is in `viewer`; `App`
+/// dereferences to it, so a widget reads `app.recording`.
 pub struct App {
+    /// Recording, view and what is shown of it.
+    pub viewer: Viewer,
     /// Key bindings.
     pub keymap: KeyMap,
     /// Current theme colors.
@@ -123,8 +129,6 @@ pub struct App {
     pub truecolor: bool,
     /// Where configuration changes are saved.
     pub config_path: Option<PathBuf>,
-    /// Loaded recording.
-    pub recording: Option<Recording>,
     /// File currently loading in the background.
     pub loading: Option<PathBuf>,
     /// Footer message.
@@ -133,18 +137,6 @@ pub struct App {
     pub focus: Focus,
     /// Sidebar shown.
     pub sidebar: bool,
-    /// Selected channel (analog first, then binary).
-    pub selected: usize,
-    /// Side analog values are shown on.
-    pub side: Side,
-    /// What the plot area shows of analog channels.
-    pub plot_view: PlotView,
-    /// What the RMS view does with the DC part.
-    pub rms_dc: Dc,
-    /// Orders 1 … 9 shown in the harmonics view.
-    pub harmonics: [bool; 9],
-    /// The phases of a circuit (and its neutral) share one plot row.
-    pub grouped: bool,
     /// First channel row drawn in the plot area (index into the shown
     /// channels). The plot widget clamps it to the area when drawing.
     pub plot_scroll: Cell<usize>,
@@ -155,8 +147,6 @@ pub struct App {
     pub plot_follow: Cell<bool>,
     /// Largest scroll offset of the open text overlay at the last draw.
     pub overlay_scroll_max: Cell<u16>,
-    /// Show absolute instead of trigger-relative time.
-    pub absolute_time: bool,
     /// Open overlay.
     pub overlay: Option<Overlay>,
     /// Animation frame counter.
@@ -194,9 +184,18 @@ fn step(action: Action) -> Option<isize> {
     }
 }
 
-/// Position after moving `by` rows, kept within the `n` rows.
-fn moved(position: usize, by: isize, n: usize) -> usize {
-    position.saturating_add_signed(by).min(n.saturating_sub(1))
+impl Deref for App {
+    type Target = Viewer;
+
+    fn deref(&self) -> &Viewer {
+        &self.viewer
+    }
+}
+
+impl DerefMut for App {
+    fn deref_mut(&mut self) -> &mut Viewer {
+        &mut self.viewer
+    }
 }
 
 impl App {
@@ -206,8 +205,9 @@ impl App {
         let themes = ctx.themes();
         let theme_name = ctx.theme_name();
         let spec = themes.load(&theme_name)?;
-        let truecolor = themes::truecolor();
+        let truecolor = term::truecolor();
         Ok(Self {
+            viewer: Viewer::new(ctx.global.side()),
             keymap,
             theme: if ctx.global.colors_disabled() {
                 Theme::plain()
@@ -218,22 +218,14 @@ impl App {
             themes,
             truecolor,
             config_path: ctx.config_path.clone(),
-            recording: None,
             loading: None,
             status: None,
             focus: Focus::Sidebar,
             sidebar: true,
-            selected: 0,
-            side: ctx.global.side(),
-            plot_view: PlotView::Waveform,
-            rms_dc: Dc::Keep,
-            harmonics: [true, false, false, false, false, false, false, false, false],
-            grouped: false,
             plot_scroll: Cell::new(0),
             plot_page: Cell::new(0),
             plot_follow: Cell::new(true),
             overlay_scroll_max: Cell::new(0),
-            absolute_time: false,
             overlay: None,
             frame: 0,
             quit: false,
@@ -292,18 +284,10 @@ impl App {
 
     /// Shows `data` as the current recording.
     pub fn set_recording(&mut self, data: Comtrade) {
-        let rec = Recording::new(data);
-        let size = rec.size.map(format::bytes).unwrap_or_default();
-        self.set_status(format!("loaded {} {size}", rec.name), StatusKind::Info);
-        self.recording = Some(rec);
-        self.selected = 0;
+        let result = self.viewer.set_recording(data);
         self.plot_scroll.set(0);
         self.plot_follow.set(true);
-        let check = self.recording.as_ref().map_or(Ok(()), |r| self.plot_view.available(r));
-        if let Err(e) = check {
-            self.plot_view = PlotView::Waveform;
-            self.set_status(e.to_string(), StatusKind::Error);
-        }
+        self.report(result);
     }
 
     /// Shows a footer message.
@@ -313,6 +297,17 @@ impl App {
             kind,
             until: Instant::now() + STATUS_TIME,
         });
+    }
+
+    /// Says in the footer what a change of the viewer did, or why it can't
+    /// be done.
+    fn report(&mut self, result: Result<Notice, ViewerError>) {
+        match result {
+            Ok(notice) => self.set_status(notice_text(&notice), StatusKind::Info),
+            Err(ViewerError::NoRecording) => self.no_recording(),
+            Err(e @ ViewerError::NoPhasors) => self.set_status(e.to_string(), StatusKind::Info),
+            Err(e) => self.set_status(e.to_string(), StatusKind::Error),
+        }
     }
 
     /// Handles a background task message.
@@ -477,41 +472,35 @@ impl App {
                 }
             }
             Action::Side => {
-                self.side = match self.side {
-                    Side::Primary => Side::Secondary,
-                    Side::Secondary => Side::Primary,
-                };
-                let name = format!("{:?}", self.side).to_lowercase();
-                self.set_status(format!("showing {name} values"), StatusKind::Info);
+                let notice = self.viewer.toggle_side();
+                self.report(Ok(notice));
             }
             Action::TimeMode => self.absolute_time = !self.absolute_time,
-            Action::RmsView => self.toggle_rms_view(),
-            Action::HarmonicsView => self.toggle_harmonics_view(),
-            Action::ImpedanceView => self.toggle_impedance_view(),
-            Action::WaveformView => self.show_waveform(),
-            Action::NextView => self.next_view(),
+            Action::RmsView => self.toggle_view(PlotView::Rms),
+            Action::HarmonicsView => self.toggle_view(PlotView::Harmonics),
+            Action::ImpedanceView => self.toggle_view(PlotView::Impedance),
+            Action::WaveformView => {
+                let result = self.viewer.open_view(PlotView::Waveform);
+                self.report(result);
+            }
+            Action::NextView => {
+                let result = self.viewer.next_view();
+                self.report(result);
+            }
             Action::GroupView => {
-                self.grouped = !self.grouped;
-                let n = self.recording.as_ref().map_or(0, |r| r.groups().len());
-                let text = match (self.grouped, n) {
-                    (false, _) => "one plot per channel".to_owned(),
-                    (true, 0) => "grouped: the recording has no A/B/C groups".to_owned(),
-                    (true, 1) => "grouped: 1 group".to_owned(),
-                    (true, n) => format!("grouped: {n} groups"),
-                };
-                self.set_status(text, StatusKind::Info);
+                let notice = self.viewer.toggle_grouped();
+                self.report(Ok(notice));
             }
             Action::Harmonic(order) => {
-                if self.plot_view == PlotView::Harmonics {
-                    self.toggle_order(usize::from(order));
+                if self.plot_view == PlotView::Harmonics
+                    && let Some(result) = self.viewer.toggle_order(usize::from(order)).transpose()
+                {
+                    self.report(result);
                 }
             }
             Action::RmsDc => {
-                self.rms_dc = match self.rms_dc {
-                    Dc::Keep => Dc::Remove,
-                    Dc::Remove => Dc::Keep,
-                };
-                self.set_status(format!("RMS {}", self.dc_label()), StatusKind::Info);
+                let notice = self.viewer.toggle_rms_dc();
+                self.report(Ok(notice));
             }
             _ => self.recording_action(action),
         }
@@ -519,156 +508,34 @@ impl App {
 
     /// Opens the phasors overlay; it needs a recording with a line frequency.
     fn open_phasors(&mut self) {
-        match &self.recording {
-            None => self.no_recording(),
-            Some(rec) if rec.line_frequency().is_none() => {
-                self.set_status("the recording has no line frequency for phasors", StatusKind::Info);
-            }
-            Some(_) => self.overlay = Some(Overlay::Phasors { scroll: 0 }),
+        match self.viewer.phasors_available() {
+            Ok(()) => self.overlay = Some(Overlay::Phasors { scroll: 0 }),
+            Err(e) => self.report(Err(e)),
         }
-    }
-
-    fn dc_label(&self) -> &'static str {
-        match self.rms_dc {
-            Dc::Keep => "with DC",
-            Dc::Remove => "without DC",
-        }
-    }
-
-    fn toggle_rms_view(&mut self) {
-        self.toggle_view(PlotView::Rms);
-    }
-
-    fn toggle_harmonics_view(&mut self) {
-        self.toggle_view(PlotView::Harmonics);
-    }
-
-    fn toggle_impedance_view(&mut self) {
-        self.toggle_view(PlotView::Impedance);
     }
 
     /// Opens `view`, or goes back to the waveform when it is open already.
     fn toggle_view(&mut self, view: PlotView) {
-        if self.plot_view == view {
-            self.show_waveform();
-        } else {
-            self.open_view(view);
-        }
-    }
-
-    /// Shows the waveform from any view.
-    fn show_waveform(&mut self) {
-        if self.recording.is_none() {
-            self.no_recording();
-            return;
-        }
-        self.plot_view = PlotView::Waveform;
-        self.set_status("showing the waveform", StatusKind::Info);
-    }
-
-    /// Opens `view`, or says in the footer why it can't be opened.
-    fn open_view(&mut self, view: PlotView) {
-        let Some(rec) = &self.recording else {
-            self.no_recording();
-            return;
-        };
-        if let Err(e) = view.available(rec) {
-            self.set_status(e.to_string(), StatusKind::Error);
-            return;
-        }
-        let text = match view {
-            PlotView::Waveform => "showing the waveform".to_owned(),
-            // The DC setting first: a long message is cut off on the right.
-            PlotView::Rms => format!("RMS {}, 1 cycle ({})", self.dc_label(), self.window_label()),
-            PlotView::Harmonics => format!("{}, 1 cycle ({})", self.orders_label(), self.window_label()),
-            PlotView::Impedance => {
-                let (v, i) = rec.loops().expect("available").ids();
-                format!("impedance from {} and {}, k0 = 0", v.join(" "), i.join(" "))
-            }
-        };
-        self.plot_view = view;
-        self.set_status(text, StatusKind::Info);
-    }
-
-    /// Opens the next view that can be shown, wrapping to the waveform.
-    fn next_view(&mut self) {
-        let Some(rec) = &self.recording else {
-            self.no_recording();
-            return;
-        };
-        let at = PlotView::ALL.iter().position(|&v| v == self.plot_view).unwrap_or(0);
-        let next = (1..=PlotView::ALL.len())
-            .map(|k| PlotView::ALL[(at + k) % PlotView::ALL.len()])
-            .find(|v| v.available(rec).is_ok())
-            .unwrap_or(PlotView::Waveform);
-        self.open_view(next);
-    }
-
-    /// Shows or hides harmonic `order` (1 … 9) in the harmonics view.
-    fn toggle_order(&mut self, order: usize) {
-        let Some(max) = self.recording.as_ref().map(Recording::max_order) else {
-            self.no_recording();
-            return;
-        };
-        let Some(shown) = order.checked_sub(1).and_then(|i| self.harmonics.get_mut(i)) else {
-            return;
-        };
-        if !*shown && order > max {
-            self.set_status(
-                format!("order {order} is above half the sample rate (highest {max})"),
-                StatusKind::Error,
-            );
-            return;
-        }
-        *shown = !*shown;
-        let text = self.orders_label();
-        self.set_status(text, StatusKind::Info);
-    }
-
-    /// The shown orders for the footer: `harmonics 1 3 5`.
-    fn orders_label(&self) -> String {
-        let orders: Vec<String> = self.shown_orders().iter().map(ToString::to_string).collect();
-        if orders.is_empty() {
-            "no harmonic orders shown (keys 1 … 9)".to_owned()
-        } else {
-            format!("harmonics {}", orders.join(" "))
-        }
-    }
-
-    /// The orders shown in the harmonics view, below half the sample rate of
-    /// the recording.
-    pub fn shown_orders(&self) -> Vec<usize> {
-        let max = self.recording.as_ref().map_or(9, Recording::max_order);
-        (1..=9).filter(|&h| self.harmonics[h - 1] && h <= max).collect()
-    }
-
-    /// The cycle of the RMS and harmonics windows for the footer.
-    fn window_label(&self) -> String {
-        let Some(rec) = &self.recording else {
-            return String::new();
-        };
-        let cycle = rec.line_frequency().map_or(0.0, |f| 1.0 / f);
-        match rec.track().and_then(|t| rec.data.analog(t.reference)) {
-            Some(reference) => format!("fitted to {}", reference.info.id),
-            None => format::time(cycle, cycle),
-        }
+        let result = self.viewer.toggle_view(view);
+        self.report(result);
     }
 
     fn recording_action(&mut self, action: Action) {
         let focus = self.focus;
-        let Some(rec) = &mut self.recording else {
+        if self.recording.is_none() {
             self.no_recording();
             return;
-        };
-        let n = rec.n_channels();
+        }
         if focus == Focus::Sidebar
             && let Some(by) = step(action)
         {
-            self.selected = moved(self.selected, by, n);
+            self.viewer.select_by(by);
             self.plot_follow.set(true);
             return;
         }
         match action {
+            Action::ToggleChannel => self.viewer.toggle_selected(),
+            Action::ToggleAll => self.viewer.toggle_all(),
             Action::ScrollUp | Action::ScrollDown => {
                 // A page is what the last draw showed; the widget clamps the end.
                 let page = self.plot_page.get().max(1);
@@ -680,21 +547,19 @@ impl App {
                 });
                 self.plot_follow.set(false);
             }
+            _ => self.window_action(action),
+        }
+    }
+
+    /// Moves the time window or the cursor.
+    fn window_action(&mut self, action: Action) {
+        let Some(rec) = &mut self.viewer.recording else {
+            return;
+        };
+        match action {
             // In the plot, up/down zoom like +/-.
             Action::Up => rec.zoom(0.5),
             Action::Down => rec.zoom(2.0),
-            Action::ToggleChannel => {
-                if let Some(v) = rec.visible_mut(self.selected) {
-                    *v = !*v;
-                }
-            }
-            Action::ToggleAll => {
-                let any = rec.visible_analog.iter().chain(&rec.visible_binary).any(|&v| v);
-                rec.visible_analog
-                    .iter_mut()
-                    .chain(&mut rec.visible_binary)
-                    .for_each(|v| *v = !any);
-            }
             Action::ZoomIn => rec.zoom(0.5),
             Action::ZoomOut => rec.zoom(2.0),
             Action::CursorLeft => rec.move_cursor(-1.0),
@@ -747,7 +612,7 @@ impl App {
                         Some(e) => (format!("theme: {} · skipped {e}", self.theme_name), StatusKind::Error),
                     };
                 }
-                Err(e) => skipped.push(format!("{e:#}")),
+                Err(e) => skipped.push(e.to_string()),
             }
         }
         ("no other theme loads".into(), StatusKind::Error)
@@ -933,6 +798,57 @@ impl App {
         // Stop a running scan.
         self.scan_generation.fetch_add(1, Ordering::Relaxed);
         self.open_config();
+    }
+}
+
+/// The footer text of `notice`.
+fn notice_text(notice: &Notice) -> String {
+    match notice {
+        Notice::Loaded { name, size } => format!("loaded {name} {}", size.map(format::bytes).unwrap_or_default()),
+        Notice::Waveform => "showing the waveform".to_owned(),
+        // The DC setting first: a long message is cut off on the right.
+        Notice::Rms { dc, window } => format!("RMS {}, 1 cycle ({})", dc_label(*dc), window_label(window)),
+        Notice::Harmonics { orders, window } => {
+            format!("{}, 1 cycle ({})", orders_label(orders), window_label(window))
+        }
+        Notice::Impedance { voltages, currents } => {
+            format!(
+                "impedance from {} and {}, k0 = 0",
+                voltages.join(" "),
+                currents.join(" ")
+            )
+        }
+        Notice::Orders(orders) => orders_label(orders),
+        Notice::RmsDc(dc) => format!("RMS {}", dc_label(*dc)),
+        Notice::Grouped { groups: 0 } => "grouped: the recording has no A/B/C groups".to_owned(),
+        Notice::Grouped { groups: 1 } => "grouped: 1 group".to_owned(),
+        Notice::Grouped { groups } => format!("grouped: {groups} groups"),
+        Notice::Ungrouped => "one plot per channel".to_owned(),
+        Notice::Side(side) => format!("showing {} values", side.name()),
+    }
+}
+
+fn dc_label(dc: Dc) -> &'static str {
+    match dc {
+        Dc::Keep => "with DC",
+        Dc::Remove => "without DC",
+    }
+}
+
+/// The shown orders: `harmonics 1 3 5`.
+fn orders_label(orders: &[usize]) -> String {
+    if orders.is_empty() {
+        return "no harmonic orders shown (keys 1 … 9)".to_owned();
+    }
+    let orders: Vec<String> = orders.iter().map(ToString::to_string).collect();
+    format!("harmonics {}", orders.join(" "))
+}
+
+/// The cycle of the RMS and harmonics windows.
+fn window_label(window: &Cycle) -> String {
+    match window {
+        Cycle::Fitted(id) => format!("fitted to {id}"),
+        Cycle::Fixed(seconds) => format::time(*seconds, *seconds),
     }
 }
 

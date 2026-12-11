@@ -2,7 +2,8 @@
 
 - **Issue:** none, from `todo.md` ("Tauri ui ideas", and "Make `comtrade` its
   own crate in a workspace" under Refactoring / Library)
-- **Status:** planned, waiting for approval; stage 1 is replaced by
+- **Status:** dropped, replaced by [RFC 0006](../rfcs/0006-egui-interface.md)
+  (one desktop viewer is enough to maintain) and, for stage 1, by
   [RFC 0004](../rfcs/0004-workspace-core-crate.md)
 
 ## Goal

@@ -26,7 +26,7 @@ differently from it. Open ideas without a plan are in `todo.md`.
 | [Command line refactoring: broken pipe, shared options, helpers, exit codes, JSON](cli-refactoring.md) | - | in progress (steps 1–5 of 6 in 1.0.0) |
 | [TUI: scroll position in the channel list and the file picker](tui-list-scroll-position.md) | - | done, 1.0.0 |
 | [`comtrade` as its own crate in a workspace](comtrade-crate.md) | - | dropped, replaced by [RFC 0004](../rfcs/0004-workspace-core-crate.md) |
-| [Desktop GUI with Tauri and Leptos, workspace with shared crates](gui-tauri-leptos.md) | - | planned, waiting for approval; open questions: app name, tabs |
+| [Desktop GUI with Tauri and Leptos, workspace with shared crates](gui-tauri-leptos.md) | - | dropped, replaced by [RFC 0006](../rfcs/0006-egui-interface.md) |
 | [Read the device's `.fr` disturbance records](fr-format.md) | - | planned, waiting for approval; open questions: type sizes, sample files, public repo |
 | [Security fixes from the review](security-fixes.md) | - | done, 1.0.1; follow-up release supply chain in progress (GitLab tags, SHA pinning open); follow-up shell completion escaping planned, waiting for approval |
 

@@ -4,7 +4,7 @@
 
 pub mod summary;
 
-pub use summary::{analog_rows, binary_rows, summary};
+pub use summary::{analog_rows, binary_rows, sections, summary};
 
 /// Formats `v` with 4 significant digits and an SI prefix (`12.34k`).
 pub fn si(v: f64) -> String {

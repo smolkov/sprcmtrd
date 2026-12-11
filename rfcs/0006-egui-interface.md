@@ -1,7 +1,7 @@
 # Desktop viewer with egui
 
 - RFC: 0006
-- Status: draft
+- Status: accepted
 - Spec: [TUI module](../spec.md#tui-module),
   [Architecture](../spec.md#architecture), [Theme](../spec.md#theme)
 
@@ -166,43 +166,62 @@ Tried in a small program and a copy of the workspace:
 ## Implementation plan
 
 1. **Viewer state in core**
-   - Status: todo
+   - Status: done
    - Files: core `view/viewer.rs`, `recording.rs`, `plot.rs`; `tui/`
    - Result: the TUI works on `Viewer`; no change for users
    - Tests: rules of `Viewer`; TUI tests unchanged
 2. **Window with waveforms**
-   - Status: todo
+   - Status: done
    - Files: `crates/sprcmtrd-egui/`, `Cargo.toml`, `.github/workflows/ci.yml`
    - Result: opens a recording; channels, strips, cursor, zoom, pan, keys
    - Tests: channels, keys, mouse; layering; a try on Windows and over RDP
 3. **File picker**
-   - Status: todo
+   - Status: done
    - Files: `sprcmtrd-egui` `picker.rs`, `load.rs`
    - Result: browse and search; drop a file
    - Tests: search, navigation, a replaced scan
 4. **All views**
-   - Status: todo
+   - Status: done
    - Files: `sprcmtrd-egui` `plot.rs`, `impedance.rs`, `phasors.rs`
    - Result: RMS, harmonics, impedance, grouping, phasors, info, help
    - Tests: each view; a recording without line frequency or groups
 5. **Themes**
-   - Status: todo
+   - Status: done
    - Files: core `theme`; `term/themes/`, `sprcmtrd-egui`
    - Result: the same themes in both; the TUI's look unchanged
    - Tests: every built-in theme; user themes; existing theme tests
 6. **Release**
-   - Status: todo
+   - Status: built; done with the first release that has the archives
    - Files: `release.yml`, `README.md`, `docs/src/`
    - Result: archives on GitHub, a chapter in the book
    - Tests: the archives start on Linux, macOS and Windows
 
-Each step updates `spec.md`. Until step 5 the window is egui's dark or light.
+Each step updates `spec.md`.
 
-## Open questions
+## What was built differently
 
-1. **Rust 1.95 for this crate:** proposed: yes. Staying at 1.88 means
-   ignoring an advisory in `deny.toml`, which has none today.
-2. **Tauri:** does this replace `tasks/gui-tauri-leptos.md`? Proposed: yes.
-   One desktop viewer is enough to maintain, and this one needs no web view.
-3. **Themes:** share the TUI's (step 5) or only dark and light? Proposed:
-   share. It is the largest change to existing code after step 1.
+- Core also got `format::sections` (the text of the info overlay) and
+  `theme::phase_index` (phase to color), so both interfaces share them.
+- A missing glyph shows as a box: egui's own fonts have Latin, Greek and
+  Cyrillic letters. eframe's `system_fonts` would find others, but adds 19
+  packages.
+- Ctrl+C does not quit, unlike in the terminal.
+- `theme::Style` of the window softens a selection color that is one of the
+  16 terminal colors, which are too strong behind colored text.
+
+Checked on Linux in a Wayland compositor without a screen, with software
+OpenGL: all views, the picker, themes. A recording of 105 MB (16 channels, 2.5
+million samples): moving the cursor takes less than 8 ms per frame, a zoom step
+70 to 100 ms, the change to RMS over the whole recording 0.9 s.
+
+Open: a try on Windows, macOS and over RDP (and with it `wgpu`); dropping
+files on Wayland, which `winit` 0.30 doesn't support.
+
+## Decisions
+
+The user's order to build it accepted the proposals:
+
+1. **Rust 1.95 for this crate only.** 1.88 would mean ignoring an advisory.
+2. **Tauri:** this replaces `tasks/gui-tauri-leptos.md`. One desktop viewer is
+   enough to maintain, and this one needs no web view.
+3. **Themes** are shared with the TUI.

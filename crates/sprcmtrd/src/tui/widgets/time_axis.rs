@@ -6,7 +6,6 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 
-use crate::format::time;
 use crate::tui::app::App;
 use crate::view::Recording;
 
@@ -23,41 +22,6 @@ pub(super) fn column_of(rec: &Recording, t: f64, width: u16) -> Option<u16> {
     )
 }
 
-fn time_label(app: &App, rec: &Recording, t: f64, span: f64) -> String {
-    if app.absolute_time {
-        rec.data.absolute_time(t).strftime("%H:%M:%S%.6f").to_string()
-    } else {
-        time(t, span)
-    }
-}
-
-/// Number of decimals that show every sample time in ms exactly
-/// (1 kHz: 0, 2 kHz: 1, 4 kHz: 2), at most 3 (µs).
-fn ms_decimals(rec: &Recording) -> usize {
-    let (first, last) = rec.data.time_span();
-    let n = rec.data.len();
-    if n < 2 || last <= first {
-        return 3;
-    }
-    let period_ms = (last - first) / (n - 1) as f64 * 1e3;
-    (0..3)
-        .find(|&d| {
-            let scaled = period_ms * 10f64.powi(d as i32);
-            (scaled - scaled.round()).abs() < 1e-6 * scaled.max(1.0)
-        })
-        .unwrap_or(3)
-}
-
-/// Cursor time: milliseconds relative to the trigger with sample
-/// resolution, or the absolute time of day.
-pub(super) fn cursor_label(app: &App, rec: &Recording) -> String {
-    if app.absolute_time {
-        time_label(app, rec, rec.cursor, 0.0)
-    } else {
-        format!("{:.d$} ms", rec.cursor * 1e3, d = ms_decimals(rec))
-    }
-}
-
 /// Bottom row: tick labels, the trigger marker `T` and the cursor marker
 /// with its time. The cursor label is always drawn; tick labels that would
 /// overlap it are skipped.
@@ -69,7 +33,7 @@ pub(super) fn render(f: &mut Frame, area: Rect, app: &App, rec: &Recording) {
     let mut chars = vec![' '; width];
 
     // Cursor label next to its marker, flipped left near the right edge.
-    let label = cursor_label(app, rec);
+    let label = app.cursor_label(rec);
     let cursor_text: Vec<char> = match column_of(rec, rec.cursor, area.width) {
         Some(c) if c as usize + label.chars().count() + 2 <= width => format!("▲ {label}"),
         Some(_) => format!("{label} ▲"),
@@ -98,7 +62,7 @@ pub(super) fn render(f: &mut Frame, area: Rect, app: &App, rec: &Recording) {
     let ticks = if app.absolute_time { 3 } else { 5 };
     for k in 0..ticks {
         let frac = k as f64 / (ticks - 1) as f64;
-        let label: Vec<char> = time_label(app, rec, t0 + span * frac, span).chars().collect();
+        let label: Vec<char> = app.time_label(rec, t0 + span * frac, span).chars().collect();
         let pos = (frac * (width - 1) as f64).round() as usize;
         let start = if k == 0 {
             0
