@@ -168,6 +168,8 @@ pub struct App {
     picker_recursive: bool,
     /// Picker lists only valid recordings (kept when changing directories).
     picker_valid_only: bool,
+    /// Directory and filter of the picker the configuration was opened from.
+    picker_behind: Option<(PathBuf, String)>,
     /// Generation of the current directory scan; older scans stop early.
     scan_generation: Arc<AtomicU64>,
 }
@@ -238,6 +240,7 @@ impl App {
             tx,
             picker_recursive: true,
             picker_valid_only: false,
+            picker_behind: None,
             scan_generation: Arc::new(AtomicU64::new(0)),
         })
     }
@@ -376,6 +379,16 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::Config(_))) {
             self.config_key(key);
+            // Opened from the file picker: back to it.
+            if self.overlay.is_none()
+                && let Some((dir, query)) = self.picker_behind.take()
+            {
+                self.open_picker(dir);
+                if let Some(Overlay::Picker(p)) = &mut self.overlay {
+                    p.query = query;
+                    p.refilter();
+                }
+            }
             return;
         }
         let Some(action) = self.keymap.action(&key) else {
@@ -887,6 +900,7 @@ impl App {
                 let dir = p.dir.clone();
                 self.open_picker(dir);
             }
+            KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => self.config_from_picker(),
             KeyCode::Backspace if p.query.is_empty() => {
                 if let Some(parent) = p.dir.parent().map(Path::to_path_buf) {
                     self.open_picker(parent);
@@ -903,11 +917,23 @@ impl App {
             }
             _ => {
                 // Allow closing the picker with its own key (e.g. Ctrl+p).
-                if self.keymap.action(&key) == Some(Action::Open) {
-                    self.overlay = None;
+                match self.keymap.action(&key) {
+                    Some(Action::Open) => self.overlay = None,
+                    Some(Action::Config) => self.config_from_picker(),
+                    _ => {}
                 }
             }
         }
+    }
+
+    /// Opens the configuration overlay over the file picker.
+    fn config_from_picker(&mut self) {
+        if let Some(Overlay::Picker(p)) = &self.overlay {
+            self.picker_behind = Some((p.dir.clone(), p.query.clone()));
+        }
+        // Stop a running scan.
+        self.scan_generation.fetch_add(1, Ordering::Relaxed);
+        self.open_config();
     }
 }
 

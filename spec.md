@@ -1337,7 +1337,8 @@ help overlay are generated from it.
 
 ### Configuration overlay
 
-- Opens with `Ctrl+,`; shows current configuration for theme and key bindings.
+- Opens with `c` or `Ctrl+,`, in the file picker (where `c` is text) with
+  `Ctrl+e` or `Ctrl+,`; closing it then returns to the picker. Shows current configuration for theme and key bindings.
 - `Esc` closes the overlay.
 - Changes take effect immediately and are saved to the configuration file.
 - Configuration file is located at `~/.config/sprcmtrd/config.toml`.

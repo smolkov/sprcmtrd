@@ -337,6 +337,31 @@ mod tests {
         app.on_key(KeyEvent::new(code, mods));
     }
 
+    #[tokio::test]
+    async fn config_overlay_opens_from_the_picker() {
+        use crate::tui::app::Overlay;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_with_config(Some(dir.path().join("sprcmtrd/config.toml")));
+        for key in ['e', ','] {
+            app.open_picker(dir.path().to_path_buf());
+            // `c` is text here, and the text stays.
+            press(&mut app, KeyCode::Char('c'), KeyModifiers::NONE);
+            press(&mut app, KeyCode::Char(key), KeyModifiers::CONTROL);
+            assert!(matches!(app.overlay, Some(Overlay::Config(_))), "Ctrl+{key}");
+            press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+            let Some(Overlay::Picker(p)) = &app.overlay else {
+                panic!("not back in the picker");
+            };
+            assert_eq!((p.query.as_str(), p.dir.as_path()), ("c", dir.path()));
+            // From the main view, closing leaves no picker behind.
+            press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+            press(&mut app, KeyCode::Char('c'), KeyModifiers::NONE);
+            press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+            assert!(app.overlay.is_none());
+        }
+    }
+
     #[test]
     fn config_overlay_creates_file_and_saves_changes() {
         use crate::config::AppConfig;

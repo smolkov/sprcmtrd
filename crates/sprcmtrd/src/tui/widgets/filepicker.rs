@@ -1,7 +1,7 @@
 //! File picker overlay.
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Row, Table, TableState};
@@ -83,6 +83,15 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, p: &Picker) {
     if let Some(track) = track {
         super::scrollbar(f, track, (total, list.height as usize, state.offset()), theme, true);
     }
+
+    // The keys of the picker are its own: say how to get to the settings.
+    let hint = "Ctrl+e settings";
+    let hint_width = if bottom.width >= 60 { hint.len() as u16 + 1 } else { 0 };
+    let [bottom, corner] = Layout::horizontal([Constraint::Min(0), Constraint::Length(hint_width)]).areas(bottom);
+    f.render_widget(
+        Paragraph::new(Line::styled(hint, theme.muted())).alignment(Alignment::Right),
+        corner,
+    );
 
     let message = if let Some(e) = &p.error {
         Line::styled(e.clone(), theme.error())

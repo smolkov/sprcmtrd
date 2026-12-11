@@ -2,7 +2,7 @@
 
 ## Configuration overlay
 
-`c` (or `Ctrl+,`) shows the theme and every key binding. Changes take effect
+`c` (or `Ctrl+,`; `Ctrl+e` in the file picker) shows the theme and every key binding. Changes take effect
 immediately and are saved to the configuration file:
 
 - Theme row: `←`/`→` go to the previous / next theme, `Enter` to the next.

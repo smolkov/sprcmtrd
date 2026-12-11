@@ -16,4 +16,5 @@ Opens at start when no file is given, and with `o`.
   scrollbar.
 - `Enter` opens a recording or directory, `Backspace` on an empty filter goes to
   the parent directory, `Esc` closes.
+- `Ctrl+e` opens the settings; closing them returns to the file picker.
 - The search runs in the background and results appear as they are found.
