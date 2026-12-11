@@ -1,6 +1,8 @@
 //! The search text of the file [`Picker`](super::Picker): words that must all
 //! occur in the [`Fields`] of an entry, or a regular expression on its path.
 
+use std::ops::Range;
+
 use regex::{Regex, RegexBuilder};
 
 use crate::comtrade::Config;
@@ -44,13 +46,20 @@ impl Field {
             Self::Channel => "channel",
         }
     }
+
+    /// Whether the rows of the picker show the field.
+    pub fn in_row(self) -> bool {
+        matches!(self, Self::Name | Self::Station | Self::Date)
+    }
 }
 
-/// The searchable text of an entry, converted once (see [`normalize`]) so
-/// that nothing is read or converted while typing.
+/// The searchable text of an entry, as shown and converted once (see
+/// [`normalize`]) so that nothing is read or converted while typing.
 #[derive(Debug, Clone, Default)]
 pub struct Fields {
-    /// Converted text by field; the circuits and channels one per line.
+    /// Text by field; the circuits and channels one per line.
+    shown: Box<[String; Field::ALL.len()]>,
+    /// The same, converted.
     texts: Box<[String; Field::ALL.len()]>,
 }
 
@@ -78,14 +87,22 @@ impl Fields {
 
     /// Sets `field` to the `values` with each name once.
     fn set(&mut self, field: Field, values: impl IntoIterator<Item = impl AsRef<str>>) {
+        let mut shown: Vec<String> = Vec::new();
         let mut lines: Vec<String> = Vec::new();
         for value in values {
             let line = normalize(value.as_ref());
             if !line.is_empty() && !lines.contains(&line) {
+                shown.push(value.as_ref().to_owned());
                 lines.push(line);
             }
         }
+        self.shown[field as usize] = shown.join("\n");
         self.texts[field as usize] = lines.join("\n");
+    }
+
+    /// The text of `field` as it is shown.
+    pub fn shown(&self, field: Field) -> &str {
+        &self.shown[field as usize]
     }
 
     fn text(&self, field: Field) -> &str {
@@ -123,6 +140,17 @@ pub fn normalize(text: &str) -> String {
     out
 }
 
+/// How well an entry matches, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rank {
+    /// At the start of a word in the name, station or device.
+    Start,
+    /// Elsewhere in these, or in the start time.
+    Inside,
+    /// In a circuit or channel.
+    Channels,
+}
+
 /// A parsed search text.
 #[derive(Debug, Clone)]
 pub struct Query(Kind);
@@ -155,25 +183,79 @@ impl Query {
         }
     }
 
-    /// Whether an entry with this `name` and these `fields` matches.
-    pub fn matches(&self, name: &str, fields: &Fields) -> bool {
+    /// How well an entry with these `fields` matches: as well as the worst
+    /// word. `None` when it doesn't.
+    pub fn rank(&self, fields: &Fields) -> Option<Rank> {
         match &self.0 {
-            Kind::Words(words) => words.iter().all(|w| w.matches(fields)),
-            Kind::Regex(re) => re.is_match(name),
+            Kind::Words(words) => words
+                .iter()
+                .try_fold(Rank::Start, |worst, w| Some(worst.max(w.rank(fields)?))),
+            Kind::Regex(re) => re.is_match(fields.shown(Field::Name)).then_some(Rank::Start),
         }
+    }
+
+    /// The parts of [`Fields::shown`] of a one-line `field` that match, as
+    /// byte ranges in order.
+    pub fn highlights(&self, fields: &Fields, field: Field) -> Vec<Range<usize>> {
+        let shown = fields.shown(field);
+        let mut found: Vec<Range<usize>> = match &self.0 {
+            Kind::Words(words) => words.iter().flat_map(|w| w.highlights(fields, field)).collect(),
+            Kind::Regex(re) if field == Field::Name => re.find_iter(shown).map(|m| m.range()).collect(),
+            Kind::Regex(_) => Vec::new(),
+        };
+        found.retain(|r| !r.is_empty());
+        found.sort_by_key(|r| r.start);
+        let mut merged: Vec<Range<usize>> = Vec::new();
+        for r in found {
+            match merged.last_mut() {
+                Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+                _ => merged.push(r),
+            }
+        }
+        merged
+    }
+
+    /// What matched where [`Field::in_row`] doesn't show it: each field with
+    /// the device, circuit or channel found.
+    pub fn reasons<'a>(&self, fields: &'a Fields) -> Vec<(Field, &'a str)> {
+        let Kind::Words(words) = &self.0 else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for reason in words.iter().filter_map(|w| w.reason(fields)) {
+            if !out.contains(&reason) {
+                out.push(reason);
+            }
+        }
+        out
     }
 }
 
 /// One word of a query, or several in quotes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Word {
+    /// The text as typed, in lower case.
+    typed: String,
     /// The converted text, never empty.
     text: String,
+    /// The same with a space before, as it occurs after another word.
+    spaced: String,
     /// The only field to search.
     field: Option<Field>,
 }
 
 impl Word {
+    /// `None` without a letter or digit to search for.
+    fn new(typed: &str, field: Option<Field>) -> Option<Self> {
+        let text = normalize(typed);
+        (!text.is_empty()).then(|| Self {
+            typed: typed.to_lowercase(),
+            spaced: format!(" {text}"),
+            text,
+            field,
+        })
+    }
+
     /// The fields to search.
     fn fields(&self) -> impl Iterator<Item = Field> + '_ {
         Field::ALL
@@ -181,9 +263,78 @@ impl Word {
             .filter(|f| self.field.is_none_or(|only| only == *f))
     }
 
-    fn matches(&self, fields: &Fields) -> bool {
-        self.fields().any(|f| fields.text(f).contains(&self.text))
+    fn is_in(&self, fields: &Fields, field: Field) -> bool {
+        fields.text(field).contains(&self.text)
     }
+
+    /// The best rank in any field.
+    fn rank(&self, fields: &Fields) -> Option<Rank> {
+        self.fields().filter_map(|f| self.rank_in(fields, f)).min()
+    }
+
+    fn rank_in(&self, fields: &Fields, field: Field) -> Option<Rank> {
+        if !self.is_in(fields, field) {
+            return None;
+        }
+        let text = fields.text(field);
+        Some(match field {
+            Field::Circuit | Field::Channel => Rank::Channels,
+            Field::Date => Rank::Inside,
+            _ if text.starts_with(&self.text) || text.contains(&self.spaced) => Rank::Start,
+            _ => Rank::Inside,
+        })
+    }
+
+    /// Where the word is in the text of `field` as shown; all of it when it
+    /// matches only after the conversion.
+    fn highlights(&self, fields: &Fields, field: Field) -> Vec<Range<usize>> {
+        if !self.fields().any(|f| f == field) || !self.is_in(fields, field) {
+            return Vec::new();
+        }
+        let shown = fields.shown(field);
+        let found = find_ignoring_case(shown, &self.typed);
+        if found.is_empty() {
+            return std::iter::once(0..shown.len()).collect();
+        }
+        found
+    }
+
+    /// The field and text that match if the row doesn't show it.
+    fn reason<'a>(&self, fields: &'a Fields) -> Option<(Field, &'a str)> {
+        if self.fields().any(|f| f.in_row() && self.is_in(fields, f)) {
+            return None;
+        }
+        self.fields().find_map(|f| {
+            let line = fields.text(f).split('\n').position(|l| l.contains(&self.text))?;
+            Some((f, fields.shown(f).split('\n').nth(line)?))
+        })
+    }
+}
+
+/// The occurrences of `needle` (lower case) in `text`, which may have any
+/// case.
+fn find_ignoring_case(text: &str, needle: &str) -> Vec<Range<usize>> {
+    let end_of_match = |start: usize| {
+        let mut rest = needle.chars();
+        for (i, c) in text[start..].char_indices() {
+            if rest.as_str().is_empty() {
+                return Some(start + i);
+            }
+            if !c.to_lowercase().all(|l| rest.next() == Some(l)) {
+                return None;
+            }
+        }
+        rest.as_str().is_empty().then_some(text.len())
+    };
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for (start, _) in text.char_indices() {
+        if out.last().is_none_or(|last| start >= last.end)
+            && let Some(end) = end_of_match(start)
+        {
+            out.push(start..end);
+        }
+    }
+    out
 }
 
 /// Splits a search text into words. Those without a letter or digit to
@@ -206,10 +357,7 @@ fn words(text: &str) -> Vec<Word> {
             Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
             None => rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len())),
         };
-        let text = normalize(raw);
-        if !text.is_empty() {
-            out.push(Word { text, field });
-        }
+        out.extend(Word::new(raw, field));
         rest = rest.trim_start();
     }
     out
@@ -236,12 +384,11 @@ pub(super) mod tests {
     }
 
     fn matches(query: &str) -> bool {
-        Query::parse(query).unwrap().matches(NAME, &fields())
+        Query::parse(query).unwrap().rank(&fields()).is_some()
     }
 
     fn word(text: &str, field: Option<Field>) -> Word {
-        let text = text.into();
-        Word { text, field }
+        Word::new(text, field).unwrap()
     }
 
     #[test]
@@ -279,8 +426,8 @@ pub(super) mod tests {
             [word("line 4", Some(Field::Circuit)), word("x", None)]
         );
         // Not prefixes.
-        assert_eq!(words("foo:bar"), [word("foo bar", None)]);
-        assert_eq!(words(r#""station:b""#), [word("station b", None)]);
+        assert_eq!(words("foo:bar"), [word("foo:bar", None)]);
+        assert_eq!(words(r#""station:b""#), [word("station:b", None)]);
         assert_eq!(words("stations:b äöüß:x").len(), 2);
     }
 
@@ -323,6 +470,77 @@ pub(super) mod tests {
     #[test]
     fn an_invalid_regex_is_an_error() {
         assert!(Query::parse("/(").unwrap_err().starts_with("invalid regex"));
+    }
+
+    #[test]
+    fn rank_of_the_worst_word() {
+        for (query, rank) in [
+            ("", Rank::Start),
+            ("sub", Rank::Start),
+            ("417", Rank::Inside),
+            ("00417", Rank::Start),
+            ("relay", Rank::Start),
+            ("station", Rank::Inside),
+            ("14:00", Rank::Inside),
+            ("line", Rank::Channels),
+            ("sub 14:00", Rank::Inside),
+            ("trip sub 14:00", Rank::Channels),
+            ("device:21", Rank::Start),
+            ("/cfg", Rank::Start),
+        ] {
+            assert_eq!(Query::parse(query).unwrap().rank(&fields()), Some(rank), "{query}");
+        }
+    }
+
+    #[test]
+    fn highlights_what_is_shown() {
+        let parts = |query: &str, field: Field| -> Vec<String> {
+            let fields = fields();
+            let ranges = Query::parse(query).unwrap().highlights(&fields, field);
+            ranges.into_iter().map(|r| fields.shown(field)[r].to_owned()).collect()
+        };
+        assert_eq!(parts("sta", Field::Station), ["STA"]);
+        assert_eq!(parts("rec 2026", Field::Name), ["2026", "REC"]);
+        // Overlapping words are one part.
+        assert_eq!(parts("substa station", Field::Station), ["SUBSTATION"]);
+        // Only after the conversion: the whole text.
+        assert_eq!(parts("substation_b", Field::Station), ["SUBSTATION B"]);
+        assert_eq!(parts("2026.10", Field::Date), ["2026-10-20 14:00:00"]);
+        // Not in this field.
+        assert!(parts("station:sub", Field::Name).is_empty());
+        assert!(parts("line4", Field::Station).is_empty());
+        assert!(parts("", Field::Name).is_empty());
+        assert_eq!(parts("/rec|x*", Field::Name), ["REC"]);
+        assert!(parts("/sub", Field::Station).is_empty());
+    }
+
+    #[test]
+    fn find_ignoring_case_handles_any_text() {
+        assert_eq!(find_ignoring_case("ÄaÄA", "äa"), [0..3, 3..6]);
+        assert_eq!(find_ignoring_case("aaaaa", "aa"), [0..2, 2..4]);
+        assert!(find_ignoring_case("a", "ab").is_empty());
+        // Lower case of İ is two characters.
+        assert_eq!(find_ignoring_case("xİxİ", "i\u{307}"), [1..3, 4..6]);
+        assert!(find_ignoring_case("", "a").is_empty());
+    }
+
+    #[test]
+    fn reasons_name_what_the_row_does_not_show() {
+        let reasons = |query: &str| {
+            let fields = fields();
+            let reasons = Query::parse(query).unwrap().reasons(&fields).into_iter();
+            reasons
+                .map(|(f, text)| format!("{}: {text}", f.label()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reasons("line4"), ["circuit: LINE 4"]);
+        assert_eq!(reasons("trip relay trip_a"), ["channel: TRIP_A", "device: RELAY 21"]);
+        // The row shows it.
+        assert!(reasons("substation 2026 cfg").is_empty());
+        assert!(reasons("/rec").is_empty());
+        // 4 is in the name too; asked for by field it counts.
+        assert!(reasons("4").is_empty());
+        assert_eq!(reasons("circuit:4"), ["circuit: LINE 4"]);
     }
 
     #[test]

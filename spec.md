@@ -1330,6 +1330,17 @@ help overlay are generated from it.
   `ae oe ue ss`, `_ - . / \ :` and spaces as one space, a space between a letter
   and a digit; a word matches if the field contains it. No file is read while
   typing. An empty query shows all entries in scan order.
+- Order: directories first, then recordings by the rank of their worst word, the
+  same rank in scan order: 1. at the start of a word in `name`, `station` or
+  `device`; 2. elsewhere in these, or in `date`; 3. in `circuit` or `channel`.
+  Results of a running scan are sorted in. The selection stays on its entry;
+  until the user moves it, it stays on the first row. Changing the query goes
+  back to the first row.
+- Matched text is highlighted in the path, station and start time: accent and
+  bold (`Theme::matched`), in directories underlined too, as they are in the
+  accent already. Text that matches only in the converted form is highlighted as
+  a whole column. The bottom line adds `· device: …`, `· circuit: …` or
+  `· channel: …` for the selected entry when a word matched only there.
 - A query starting with `/` is a regex on the relative path (invalid regex shows
   an error in the overlay, list stays unchanged).
 - Each row: file name, station, start time, #channels (from `.cfg` only).

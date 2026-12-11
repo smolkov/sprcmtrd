@@ -13,6 +13,10 @@ Opens at start when no file is given, and with `o`.
 - Quotes keep words together: `"line 4"`. `name:`, `station:`, `device:`,
   `date:`, `circuit:` or `channel:` before a word searches only there, e.g.
   `station:north`.
+- The best matches come first: at the start of a word in the path, station or
+  device, then elsewhere in these or the start time, then circuits and channels.
+  Matched text is highlighted; the bottom line names a matching device, circuit
+  or channel of the selected entry (`circuit: LINE 4`).
 - Start with `/` for a regular expression on the path, e.g.
   `/^station_b/.*2026`.
 - `↑`/`↓` select, `Ctrl+↑`/`Ctrl+↓` or `PgUp`/`PgDn` move 10 entries, `Home`/`End`

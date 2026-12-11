@@ -3,7 +3,7 @@
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use super::query::{Fields, Query};
+use super::query::{Fields, Query, Rank};
 use crate::comtrade::Config;
 use crate::comtrade::search::{self, Filters, Found};
 use crate::error::Result as FileResult;
@@ -83,10 +83,15 @@ pub struct Picker {
     pub query: String,
     /// All entries found so far.
     pub entries: Vec<PickerEntry>,
-    /// Indices into `entries` matching the filter.
+    /// Indices into `entries` matching the filter: directories, then the
+    /// best recordings first.
     pub filtered: Vec<usize>,
+    /// The sort keys of `filtered`.
+    order: Vec<Order>,
     /// Selected position in `filtered`.
     pub selected: usize,
+    /// The user moved the selection: it stays on its entry.
+    moved: bool,
     /// Scan still running.
     pub scanning: bool,
     /// Filter or scan error.
@@ -101,6 +106,9 @@ pub struct Picker {
     pub generation: u64,
 }
 
+/// Sort key of an entry: `None` for directories, which come first.
+type Order = Option<Rank>;
+
 impl Picker {
     /// An empty picker for `dir`, filtered by `query`, to be filled by scan
     /// `generation`.
@@ -110,7 +118,9 @@ impl Picker {
             query,
             entries: Vec::new(),
             filtered: Vec::new(),
+            order: Vec::new(),
             selected: 0,
+            moved: false,
             scanning: true,
             error: None,
             recursive,
@@ -122,7 +132,8 @@ impl Picker {
         p
     }
 
-    /// Recompiles the filter after a query change and filters all entries.
+    /// Parses the query after a change and filters all entries. Selects the
+    /// first.
     pub fn refilter(&mut self) {
         match Query::parse(&self.query) {
             Ok(query) => self.parsed = query,
@@ -133,22 +144,46 @@ impl Picker {
             }
         }
         self.error = None;
-        self.filtered = (0..self.entries.len())
-            .filter(|&i| self.matches(&self.entries[i]))
-            .collect();
-        self.selected = self.selected.min(self.filtered.len().saturating_sub(1));
+        let entries = self.entries.iter().enumerate();
+        let mut found: Vec<_> = entries.filter_map(|(i, e)| Some((self.order_of(e)?, i))).collect();
+        found.sort();
+        (self.order, self.filtered) = found.into_iter().unzip();
+        self.selected = 0;
+        self.moved = false;
     }
 
-    /// Adds a scanned entry, filtering only the new one (scans can be large).
+    /// Adds a scanned entry, comparing only the new one (scans can be large).
     pub fn push(&mut self, entry: PickerEntry) {
-        if self.matches(&entry) {
-            self.filtered.push(self.entries.len());
+        if let Some(order) = self.order_of(&entry) {
+            let at = self.order.partition_point(|o| *o <= order);
+            if self.moved && at <= self.selected {
+                self.selected += 1;
+            }
+            self.filtered.insert(at, self.entries.len());
+            self.order.insert(at, order);
         }
         self.entries.push(entry);
     }
 
-    fn matches(&self, entry: &PickerEntry) -> bool {
-        self.parsed.matches(entry.name(), entry.fields())
+    /// The sort key of `entry`, `None` when it doesn't match.
+    fn order_of(&self, entry: &PickerEntry) -> Option<Order> {
+        let rank = self.parsed.rank(entry.fields())?;
+        Some(match entry {
+            PickerEntry::Dir { .. } => None,
+            PickerEntry::Recording { .. } => Some(rank),
+        })
+    }
+
+    /// Moves the selection to the position `to` in the list, or to its end.
+    /// It stays on that entry when better ones arrive.
+    pub fn select(&mut self, to: usize) {
+        self.selected = to.min(self.filtered.len().saturating_sub(1));
+        self.moved = !self.filtered.is_empty();
+    }
+
+    /// The query in use: the last valid one.
+    pub fn parsed(&self) -> &Query {
+        &self.parsed
     }
 
     /// The selected entry.
@@ -233,6 +268,57 @@ mod tests {
             p.refilter();
             assert_eq!(p.filtered, found, "{query}");
         }
+    }
+
+    fn names(p: &Picker) -> Vec<&str> {
+        p.filtered.iter().map(|&i| p.entries[i].name()).collect()
+    }
+
+    #[test]
+    fn best_matches_come_first_and_the_selection_stays() {
+        let recording = |name: &str, station: &str, circuit: &str| {
+            let config = config(station, "RELAY", circuit, "TRIP");
+            PickerEntry::recording(name.into(), name.into(), Ok(config))
+        };
+        let mut p = Picker::new(PathBuf::from("/"), "north".into(), true, false, 1);
+        p.push(recording("a", "A", "NORTH"));
+        p.push(recording("b", "FARNORTH", "L"));
+        // Not moved: on the first row.
+        assert_eq!((names(&p), p.selected), (vec!["b", "a"], 0));
+        // Moved: on its entry, whatever comes above or below.
+        p.select(1);
+        p.push(PickerEntry::dir("x_north/".into(), "x_north".into()));
+        for e in [
+            ("c", "NORTH", "L"),
+            ("d", "D", "NORTH"),
+            ("e", "SOUTH", "L"),
+            ("f", "FARNORTH", "L"),
+        ] {
+            p.push(recording(e.0, e.1, e.2));
+            assert_eq!(p.current().unwrap().name(), "a");
+        }
+        let best_first = ["x_north/", "c", "b", "f", "a", "d"];
+        assert_eq!(names(&p), best_first);
+        // Filtering all at once gives the same order.
+        p.refilter();
+        assert_eq!((names(&p), p.selected), (best_first.to_vec(), 0));
+        // Without a query in scan order.
+        p.query.clear();
+        p.refilter();
+        assert_eq!(names(&p), ["x_north/", "a", "b", "c", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn selection_before_the_user_moves_it() {
+        let mut p = Picker::new(PathBuf::from("/"), "north".into(), true, false, 1);
+        // Moving in an empty list doesn't count.
+        p.select(5);
+        for name in ["farnorth", "north"] {
+            p.push(PickerEntry::recording(name.into(), name.into(), Err(String::new())));
+            assert_eq!(p.current().unwrap().name(), name);
+        }
+        p.select(9);
+        assert_eq!(p.selected, 1);
     }
 
     /// Goal: under 50 ms per key. Measure with

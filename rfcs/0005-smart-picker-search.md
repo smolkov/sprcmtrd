@@ -144,7 +144,7 @@ much in channel lists.
      channels take 1 to 5 ms per key (release build)
    - Tests: query and fields in core; the existing picker tests
 2. **Ranking and display**
-   - Status: todo
+   - Status: done
    - Files: core `view/`; `tui/app.rs`, `widgets/filepicker.rs`, `theme.rs`
    - Result: best first, stable selection, highlight, reason in the bottom line
    - Tests: ranks and selection in core; render tests
