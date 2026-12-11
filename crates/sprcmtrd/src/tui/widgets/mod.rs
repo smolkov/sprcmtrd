@@ -546,7 +546,7 @@ mod tests {
 
     #[test]
     fn waveform_and_next_view_keys() {
-        use crate::tui::app::PlotView;
+        use crate::view::PlotView;
 
         // w from every view.
         let mut app = app_with_loops();
@@ -820,7 +820,7 @@ mod tests {
     /// App with an open file picker listing `n` directories.
     fn app_with_picker(n: usize) -> App {
         use crate::tui::app::Overlay;
-        use crate::tui::picker::{Picker, PickerEntry};
+        use crate::view::{Picker, PickerEntry};
 
         let mut app = app();
         let mut picker = Picker::new(".".into(), String::new(), true, false, 0);
@@ -1062,7 +1062,7 @@ mod tests {
 
     #[test]
     fn rms_view_needs_a_line_frequency() {
-        use crate::tui::app::PlotView;
+        use crate::view::PlotView;
 
         let mut app = app_with_sine(0.0, 0.0);
         press(&mut app, KeyCode::Char('r'), KeyModifiers::NONE);
@@ -1082,7 +1082,7 @@ mod tests {
 
     #[test]
     fn rms_view_stays_when_opening_another_recording() {
-        use crate::tui::app::PlotView;
+        use crate::view::PlotView;
 
         let mut app = app_with_sine(0.0, 50.0);
         press(&mut app, KeyCode::Char('r'), KeyModifiers::NONE);
@@ -1118,7 +1118,7 @@ mod tests {
 
     #[test]
     fn harmonics_view_shows_the_chosen_orders() {
-        use crate::tui::app::PlotView;
+        use crate::view::PlotView;
 
         // 55 Hz: the window follows the measured frequency.
         let mut app = app_with_harmonic(55.0);
@@ -1203,12 +1203,12 @@ mod tests {
         // r from the harmonics view goes to the RMS view.
         press(&mut app, KeyCode::Char('f'), KeyModifiers::NONE);
         press(&mut app, KeyCode::Char('r'), KeyModifiers::NONE);
-        assert_eq!(app.plot_view, crate::tui::app::PlotView::Rms);
+        assert_eq!(app.plot_view, crate::view::PlotView::Rms);
     }
 
     #[test]
     fn harmonics_view_needs_a_line_frequency_and_the_sample_rate() {
-        use crate::tui::app::PlotView;
+        use crate::view::PlotView;
 
         let mut app = app_with_sine(0.0, 0.0);
         press(&mut app, KeyCode::Char('f'), KeyModifiers::NONE);
@@ -1232,7 +1232,7 @@ mod tests {
 
     #[test]
     fn impedance_view_shows_the_loops_at_the_cursor() {
-        use crate::tui::app::PlotView;
+        use crate::view::PlotView;
 
         let mut app = app_with_loops();
         press(&mut app, KeyCode::Char('z'), KeyModifiers::NONE);
@@ -1298,7 +1298,7 @@ mod tests {
 
     #[test]
     fn impedance_view_needs_voltages_and_currents() {
-        use crate::tui::app::PlotView;
+        use crate::view::PlotView;
 
         // fault_1999 has one voltage only, no voltage group.
         let mut app = app();

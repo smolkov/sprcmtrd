@@ -11,8 +11,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::event::Message;
 use super::keys::{Action, BINDINGS, Binding, KeyMap, KeySpec};
-use super::picker::{Picker, PickerEntry, scan};
-use super::recording::Recording;
+use super::picker::scan;
 use super::theme::Theme;
 use crate::analysis::rms::Dc;
 use crate::args::ThemeChoice;
@@ -21,6 +20,7 @@ use crate::config::AppConfig;
 use crate::context::Context;
 use crate::format;
 use crate::term::themes::{self, Catalog};
+use crate::view::{Picker, PickerEntry, PlotView, Recording};
 
 /// Which pane has the keyboard focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,49 +31,13 @@ pub enum Focus {
     Plot,
 }
 
-/// What the plot area shows of analog channels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlotView {
-    /// The samples as recorded.
-    Waveform,
-    /// The sliding RMS.
-    Rms,
-    /// The RMS of harmonic orders over time, one row per channel and order.
-    Harmonics,
-    /// The fault loop impedances as trajectories in the R-X plane.
-    Impedance,
-}
-
-impl PlotView {
-    /// All views in the order of the tabs and of `next_view`.
-    pub const ALL: [Self; 4] = [Self::Waveform, Self::Rms, Self::Harmonics, Self::Impedance];
-
-    /// Whether `rec` can be shown in this view, else why not (the footer
-    /// message). The waveform always can.
-    pub fn available(self, rec: &Recording) -> Result<(), &'static str> {
-        let no_frequency = match self {
-            Self::Waveform => return Ok(()),
-            Self::Rms => NO_LINE_FREQUENCY,
-            Self::Harmonics => NO_HARMONICS,
-            Self::Impedance => NO_IMPEDANCE_FREQUENCY,
-        };
-        if rec.line_frequency().is_none() {
-            return Err(no_frequency);
-        }
-        if self == Self::Impedance && rec.loops().is_none() {
-            return Err(NO_LOOPS);
-        }
-        Ok(())
-    }
-
-    /// The key action that opens this view.
-    pub fn action(self) -> Action {
-        match self {
-            Self::Waveform => Action::WaveformView,
-            Self::Rms => Action::RmsView,
-            Self::Harmonics => Action::HarmonicsView,
-            Self::Impedance => Action::ImpedanceView,
-        }
+/// The key action that opens `view`.
+pub fn view_action(view: PlotView) -> Action {
+    match view {
+        PlotView::Waveform => Action::WaveformView,
+        PlotView::Rms => Action::RmsView,
+        PlotView::Harmonics => Action::HarmonicsView,
+        PlotView::Impedance => Action::ImpedanceView,
     }
 }
 
@@ -208,18 +172,6 @@ pub struct App {
     scan_generation: Arc<AtomicU64>,
 }
 
-/// Shown when the RMS view has no window length to use.
-const NO_LINE_FREQUENCY: &str = "no RMS view: the recording has no line frequency";
-
-/// Shown when the harmonics view has no window length to use.
-const NO_HARMONICS: &str = "no harmonics view: the recording has no line frequency";
-
-/// Shown when the impedance view has no window length to use.
-const NO_IMPEDANCE_FREQUENCY: &str = "no impedance view: the recording has no line frequency";
-
-/// Shown when the impedance view has no loops to measure.
-const NO_LOOPS: &str = "no impedance view: no voltage and current A/B/C groups found";
-
 /// How long footer messages stay.
 const STATUS_TIME: Duration = Duration::from_secs(5);
 
@@ -345,9 +297,9 @@ impl App {
         self.plot_scroll.set(0);
         self.plot_follow.set(true);
         let check = self.recording.as_ref().map_or(Ok(()), |r| self.plot_view.available(r));
-        if let Err(text) = check {
+        if let Err(e) = check {
             self.plot_view = PlotView::Waveform;
-            self.set_status(text, StatusKind::Error);
+            self.set_status(e.to_string(), StatusKind::Error);
         }
     }
 
@@ -607,8 +559,8 @@ impl App {
             self.no_recording();
             return;
         };
-        if let Err(text) = view.available(rec) {
-            self.set_status(text, StatusKind::Error);
+        if let Err(e) = view.available(rec) {
+            self.set_status(e.to_string(), StatusKind::Error);
             return;
         }
         let text = match view {

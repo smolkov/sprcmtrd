@@ -1,7 +1,7 @@
 # Workspace with `sprcmtrd-core` and `sprcmtrd`
 
 - RFC: 0004
-- Status: accepted
+- Status: done
 - Spec: [Architecture](../spec.md#architecture),
   [Comtrade module](../spec.md#comtrade-module),
   [Dependencies](../spec.md#dependencies)
@@ -170,7 +170,7 @@ Steps 2 to 4 are separate pull requests; the work can stop after any of them.
    - Result: commands only parse options and format results
    - Tests: unit tests for the moved functions
 4. **Viewer state**
-   - Status: todo
+   - Status: done
    - Files: core `view`; `tui/`
    - Result: the TUI draws what core's `view` gives it
    - Tests: zoom, pan, cursor and traces without a terminal; TUI render tests

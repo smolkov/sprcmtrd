@@ -8,7 +8,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::format::time;
 use crate::tui::app::App;
-use crate::tui::recording::Recording;
+use crate::view::Recording;
 
 /// Column of time `t` within a plot `width` cells wide, if visible.
 pub(super) fn column_of(rec: &Recording, t: f64, width: u16) -> Option<u16> {

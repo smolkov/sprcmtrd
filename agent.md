@@ -52,14 +52,15 @@ src/comtrade/   cfg.rs, dat.rs, cff.rs, check.rs, discover.rs, search.rs, export
 src/analysis/   signal analysis: phasor.rs (Window, DFT), sequence.rs, complex.rs, compare.rs, stats.rs, events.rs, fault.rs, dc_offset.rs, locate.rs, trend.rs, harmonics.rs, impedance.rs, power.rs, rms.rs
 src/format/     text formatting: si, time, rate, bytes, table, key_values, summary
 src/select.rs   channels, windows, V/I groups by user input; select::Error
+src/view/       viewer state, drawn by the TUI: recording.rs (channels, zoom, cursor),
+                plot.rs (PlotView, lines to draw), picker.rs (file picker entries, scan)
 src/error.rs    comtrade::Error
 tests/          layering.rs (allowed dependencies and module layers)
 
 crates/sprcmtrd/          the program
 src/command/    info, list, check, view, chart (braille charts of view and compare --plot), events, fault, dc_offset, stats, phasors, trend, harmonics, impedance, locate, compare, power, export, cut, convert, completions + shared formatting (si, time, table)
 src/tui/        app.rs (state, key and action dispatch), keys.rs (Action, BINDINGS, KeyMap),
-                picker.rs (file picker, directory scan), recording.rs (channels, zoom, cursor),
-                event.rs, theme.rs, widgets/
+                picker.rs (background directory scan), event.rs, theme.rs, widgets/
 src/args.rs     clap definitions      src/config.rs   config.toml load/save
 src/context.rs  Context (global options, config) for commands and TUI
 src/complete.rs dynamic shell completion of recordings (COMPLETE=<shell> sprcmtrd)

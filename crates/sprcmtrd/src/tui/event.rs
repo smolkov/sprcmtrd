@@ -8,8 +8,8 @@ use futures::StreamExt;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{Interval, MissedTickBehavior};
 
-use super::picker::PickerEntry;
 use crate::comtrade::Comtrade;
+use crate::view::PickerEntry;
 
 /// Result of a background task.
 #[derive(Debug)]

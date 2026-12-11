@@ -10,20 +10,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::canvas::{Canvas, Line as CanvasLine};
 
-use super::plot::plot_points;
-use crate::analysis::Complex;
-use crate::analysis::impedance::{self, Loop, LoopPoint};
-use crate::analysis::phasor::Window;
+use crate::analysis::impedance::Loop;
 use crate::format::si;
 use crate::tui::app::App;
-use crate::tui::recording::Recording;
+use crate::view::Recording;
+use crate::view::plot::{Trajectories, index};
 
 /// Plot area width from which the two diagrams stand side by side.
 const SIDE_BY_SIDE: u16 = 100;
-
-/// A loop point is drawn only with at least this part of the loop's largest
-/// current in the window: without current the impedance runs to infinity.
-const MIN_CURRENT: f64 = 0.05;
 
 /// Rows of a diagram's table: header and three loops.
 const TABLE_ROWS: u16 = 4;
@@ -31,7 +25,14 @@ const TABLE_ROWS: u16 = 4;
 /// Draws both diagrams into `area`.
 pub fn render(f: &mut Frame, area: Rect, app: &App, rec: &Recording) {
     let theme = &app.theme;
-    let (Some(loops), Some(frequency)) = (rec.loops(), rec.line_frequency()) else {
+    let halves = if area.width >= SIDE_BY_SIDE {
+        Layout::horizontal([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)]).split(area)
+    } else {
+        Layout::vertical([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)]).split(area)
+    };
+    // Points for the wider of the two diagrams: two per column.
+    let columns = halves[0].width.max(halves[1].width) as usize * 2;
+    let Some(trajectories) = rec.trajectories(columns, app.side) else {
         let msg = Paragraph::new(Span::styled(
             "No voltage and current A/B/C groups to measure the loops with.",
             theme.muted(),
@@ -39,75 +40,22 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, rec: &Recording) {
         f.render_widget(msg, area);
         return;
     };
-    let halves = if area.width >= SIDE_BY_SIDE {
-        Layout::horizontal([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)]).split(area)
-    } else {
-        Layout::vertical([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)]).split(area)
-    };
-
-    // One cycle at the line frequency, as `impedance --trend` measures.
-    let data = &rec.data;
-    let samples = data
-        .len()
-        .checked_sub(1)
-        .and_then(|last| Window::ending_at(data, data.time()[last], 1.0, frequency).ok())
-        .map_or(0, |w| w.samples);
-    // Points for the wider of the two diagrams: two per column.
-    let columns = halves[0].width.max(halves[1].width) as usize * 2;
-    let range = data.index_range(rec.view.0, rec.view.1);
-    let points = plot_points(range, columns);
-    let k0 = Complex::default();
-    let values = impedance::trajectory(&loops, data.time(), &points, samples, frequency, k0, app.side);
-    let cursor = data
-        .index_at(rec.cursor)
-        .map(|k| impedance::trajectory(&loops, data.time(), &[k], samples, frequency, k0, app.side)[0]);
 
     let ground = [Loop::AN, Loop::BN, Loop::CN];
     let phases = [Loop::AB, Loop::BC, Loop::CA];
     for (half, (title, group)) in halves.iter().zip([("L-N (k0 = 0)", ground), ("L-L", phases)]) {
-        diagram(f, *half, app, title, &group, &values, cursor);
+        diagram(f, *half, app, title, &group, &trajectories);
     }
 }
 
-/// Position of `l` in [`Loop::ALL`].
-fn index(l: Loop) -> usize {
-    Loop::ALL.iter().position(|&x| x == l).expect("every loop is in ALL")
-}
-
 /// One R-X diagram of the three `group` loops, its title and its table.
-fn diagram(
-    f: &mut Frame,
-    area: Rect,
-    app: &App,
-    title: &str,
-    group: &[Loop; 3],
-    values: &[[Option<LoopPoint>; 6]],
-    cursor: Option<[Option<LoopPoint>; 6]>,
-) {
+fn diagram(f: &mut Frame, area: Rect, app: &App, title: &str, group: &[Loop; 3], trajectories: &Trajectories) {
     let theme = &app.theme;
     if area.height < TABLE_ROWS + 3 || area.width < 20 {
         return;
     }
-    // Per loop the points with enough current, in time order; a gap ends a
-    // line. The largest current is the loop's within the window.
-    let largest = |l: Loop| {
-        values
-            .iter()
-            .filter_map(|v| v[index(l)].map(|p| p.current.abs()))
-            .fold(0.0, f64::max)
-    };
-    let limits: Vec<f64> = group.iter().map(|&l| MIN_CURRENT * largest(l)).collect();
-    let kept = |limit: f64, p: Option<LoopPoint>| p.filter(|p| p.current.abs() >= limit && limit > 0.0).map(|p| p.z);
-    let traces: Vec<Vec<Option<Complex>>> = group
-        .iter()
-        .zip(&limits)
-        .map(|(&l, &limit)| values.iter().map(|v| kept(limit, v[index(l)])).collect())
-        .collect();
-    let at_cursor: Vec<Option<Complex>> = group
-        .iter()
-        .zip(&limits)
-        .map(|(&l, &limit)| cursor.and_then(|c| kept(limit, c[index(l)])))
-        .collect();
+    let traces = group.map(|l| &trajectories.points[index(l)]);
+    let at_cursor = group.map(|l| trajectories.cursor[index(l)]);
 
     // The range covers the points and the origin, the same Ω per dot on
     // both axes (a braille dot is about square), with 5 % margin.
@@ -116,7 +64,12 @@ fn diagram(
         height: area.height - 1 - TABLE_ROWS,
         ..area
     };
-    let all = traces.iter().flatten().flatten().chain(at_cursor.iter().flatten());
+    let all = traces
+        .iter()
+        .copied()
+        .flatten()
+        .flatten()
+        .chain(at_cursor.iter().flatten());
     let (mut r0, mut r1, mut x0, mut x1) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     for z in all {
         r0 = r0.min(z.re);

@@ -923,6 +923,10 @@ crates/sprcmtrd-core/  the library: no user interface
       mod.rs           si, time, rate, bytes, table, key_values
       summary.rs       recording summary (info, view, TUI info overlay)
     select.rs        channels, time windows, voltage and current groups; typed errors
+    view/              state of a viewer, without drawing it
+      recording.rs     loaded recording: visible channels, zoom, pan, cursor
+      plot.rs          the views (PlotView), lines and values to draw in them
+      picker.rs        file picker entries, their filter and directory scan
 crates/sprcmtrd/       the program: command line and TUI
   src/
     main.rs            entry point: parse args, set up logging, dispatch
@@ -965,8 +969,7 @@ crates/sprcmtrd/       the program: command line and TUI
       mod.rs           run(): terminal setup/teardown, event loop
       app.rs           App state, key and action dispatch
       keys.rs          Action, BINDINGS table, KeySpec, KeyMap (configured keys)
-      picker.rs        file picker state and background directory scan
-      recording.rs     loaded recording: visible channels, zoom, pan, cursor
+      picker.rs        background directory scan of the file picker
       event.rs         event stream (keys, resize, tick, background load results)
       theme.rs         Theme: colors and styles by role, from a ThemeSpec
       widgets/
@@ -993,7 +996,9 @@ prints nothing. It builds for `wasm32-unknown-unknown`. It is published with
 Layering rule: in the library, `comtrade` knows nothing about the other
 modules. `analysis` and `format` build on `comtrade` only; signal analysis
 logic lives there and the interfaces only show its results. `select` (channels,
-windows, groups) builds on these. Its errors don't name options or keys: each
+windows, groups) builds on these, and so does `view`, the state of a viewer:
+the TUI draws what it gives, reduced to as many columns as it has. Errors of
+the library don't name options or keys: each
 interface adds how to put it right.
 
 In the program, the commands (`command`) and the TUI (`tui`) never use each

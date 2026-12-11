@@ -18,9 +18,10 @@ Windows, and a build with the minimum Rust version.
 | `… comtrade/`               | COMTRADE files: reading, writing, export, validation, discovery      |
 | `… analysis/`               | Signal analysis: statistics, events, phasors, symmetrical components |
 | `… format/`                 | Text formatting: numbers, times, tables                              |
+| `… view/`                   | State of a viewer: zoom, cursor, lines to draw, file picker          |
 | `crates/sprcmtrd/src/`      | The program: command line and TUI                                    |
 | `… command/`                | The commands (`info`, `list`, `view`, `stats`, …)                    |
-| `… tui/`                    | TUI: state (`app.rs`), keys, file picker, recording view, widgets    |
+| `… tui/`                    | TUI: state (`app.rs`), keys, widgets                                 |
 | `… term/`                   | Terminal output shared by commands and TUI                           |
 | `crates/sprcmtrd/tests/data/` | Synthetic sample recordings (all revisions and formats)            |
 | `spec.md`                   | Specification                                                        |
@@ -111,9 +112,10 @@ The GitLab release needs the package registry enabled for the project
 | `… comtrade/`               | COMTRADE files: reading, writing, export, validation, discovery      |
 | `… analysis/`               | Signal analysis: statistics, events, phasors, symmetrical components |
 | `… format/`                 | Text formatting: numbers, times, tables                              |
+| `… view/`                   | State of a viewer: zoom, cursor, lines to draw, file picker          |
 | `crates/sprcmtrd/src/`      | The program: command line and TUI                                    |
 | `… command/`                | The commands (`info`, `list`, `view`, `stats`, …)                    |
-| `… tui/`                    | TUI: state (`app.rs`), keys, file picker, recording view, widgets    |
+| `… tui/`                    | TUI: state (`app.rs`), keys, widgets                                 |
 | `… term/`                   | Terminal output shared by commands and TUI                           |
 | `crates/sprcmtrd/tests/data/` | Synthetic sample recordings (all revisions and formats)            |
 | `spec.md`                   | Specification                                                        |

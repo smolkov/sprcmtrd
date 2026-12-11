@@ -17,7 +17,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     (
         "tui",
-        &["analysis", "args", "comtrade", "config", "context", "format", "term"],
+        &[
+            "analysis", "args", "comtrade", "config", "context", "format", "term", "view",
+        ],
     ),
 ];
 

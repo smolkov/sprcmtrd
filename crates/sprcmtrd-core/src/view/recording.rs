@@ -1,8 +1,7 @@
-//! The loaded recording as the TUI shows it: visible channels, time window
+//! The loaded recording as a viewer shows it: visible channels, time window
 //! (zoom, pan) and cursor.
 
-use std::cell::OnceCell;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::analysis::frequency::Track;
 use crate::analysis::harmonics;
@@ -16,7 +15,7 @@ use crate::comtrade::{Comtrade, RecordingPath};
 pub struct Recording {
     /// Recording data.
     pub data: Arc<Comtrade>,
-    /// File name shown in the header.
+    /// Name of the main file.
     pub name: String,
     /// Size of the data file in bytes.
     pub size: Option<u64>,
@@ -30,11 +29,11 @@ pub struct Recording {
     pub cursor: f64,
     /// Frequency track for the RMS window. It covers all samples, so it is
     /// measured once, when the RMS view first needs it.
-    track: OnceCell<Option<Track>>,
+    track: OnceLock<Option<Track>>,
     /// Voltage and current groups for the impedance view, found once.
-    pair: OnceCell<Option<Pair>>,
+    pair: OnceLock<Option<Pair>>,
     /// Analog channels drawn in one row when grouped, found once.
-    groups: OnceCell<Vec<Vec<usize>>>,
+    groups: OnceLock<Vec<Vec<usize>>>,
 }
 
 /// Default number of analog channels shown after loading.
@@ -43,7 +42,9 @@ const DEFAULT_ANALOG: usize = 6;
 const DEFAULT_BINARY: usize = 8;
 
 impl Recording {
-    pub(super) fn new(data: Comtrade) -> Self {
+    /// Shows `data`: the first channels, the whole time, the cursor at the
+    /// trigger.
+    pub fn new(data: Comtrade) -> Self {
         let name = data.path.as_ref().map(RecordingPath::name).unwrap_or_default();
         let size = data.path.as_ref().and_then(RecordingPath::data_size);
         let visible_analog = (0..data.analog_channels().len()).map(|i| i < DEFAULT_ANALOG).collect();
@@ -68,9 +69,9 @@ impl Recording {
             visible_binary,
             view,
             cursor,
-            track: OnceCell::new(),
-            pair: OnceCell::new(),
-            groups: OnceCell::new(),
+            track: OnceLock::new(),
+            pair: OnceLock::new(),
+            groups: OnceLock::new(),
         }
     }
 
@@ -165,11 +166,13 @@ impl Recording {
         harmonics::max_order(self.data.time(), &window)
     }
 
-    pub(super) fn n_channels(&self) -> usize {
+    /// Number of analog and binary channels.
+    pub fn n_channels(&self) -> usize {
         self.visible_analog.len() + self.visible_binary.len()
     }
 
-    pub(super) fn visible_mut(&mut self, i: usize) -> Option<&mut bool> {
+    /// Visibility of channel `i` (analog first, then binary).
+    pub fn visible_mut(&mut self, i: usize) -> Option<&mut bool> {
         let na = self.visible_analog.len();
         if i < na {
             self.visible_analog.get_mut(i)
@@ -179,7 +182,7 @@ impl Recording {
     }
 
     /// Shortest allowed view span.
-    pub(super) fn min_span(&self) -> f64 {
+    pub fn min_span(&self) -> f64 {
         let t = self.data.time();
         let (a, b) = self.data.time_span();
         if t.len() > 1 {
@@ -190,7 +193,7 @@ impl Recording {
     }
 
     /// Clamps the view to the recording and to the minimum span.
-    pub(super) fn clamp_view(&mut self) {
+    pub fn clamp_view(&mut self) {
         let (first, last) = self.data.time_span();
         let full = last - first;
         let mut span = (self.view.1 - self.view.0).max(self.min_span().min(full));
@@ -206,7 +209,9 @@ impl Recording {
         self.view = (start, start + span);
     }
 
-    pub(super) fn zoom(&mut self, factor: f64) {
+    /// Scales the time window by `factor` around the cursor, or around its
+    /// middle when the cursor is outside.
+    pub fn zoom(&mut self, factor: f64) {
         let (a, b) = self.view;
         let span = b - a;
         let new_span = span * factor;
@@ -220,7 +225,9 @@ impl Recording {
         self.clamp_view();
     }
 
-    pub(super) fn pan(&mut self, fraction: f64) {
+    /// Moves the time window by `fraction` of its length; the cursor stays in
+    /// it.
+    pub fn pan(&mut self, fraction: f64) {
         let shift = (self.view.1 - self.view.0) * fraction;
         self.view = (self.view.0 + shift, self.view.1 + shift);
         self.clamp_view();
@@ -239,7 +246,9 @@ impl Recording {
         }
     }
 
-    pub(super) fn move_cursor(&mut self, direction: f64) {
+    /// Moves the cursor by `direction` % of the time window, forward or back,
+    /// and at least one sample.
+    pub fn move_cursor(&mut self, direction: f64) {
         let step = (self.view.1 - self.view.0) / 100.0;
         let t = self.data.time();
         let mut new = self.cursor + direction * step;
@@ -259,7 +268,7 @@ impl Recording {
 
     /// Moves the cursor to the sample closest to `t`, so the shown time is
     /// exactly the time of the sample whose values are shown.
-    pub(super) fn set_cursor(&mut self, t: f64) {
+    pub fn set_cursor(&mut self, t: f64) {
         let (first, last) = self.data.time_span();
         let t = t.clamp(first, last);
         self.cursor = self.data.index_at(t).map_or(t, |i| self.data.time()[i]);
@@ -270,5 +279,102 @@ impl Recording {
             self.view = (self.cursor - span, self.cursor);
         }
         self.clamp_view();
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// 2 s at 2 kHz from -0.5 s, 50 Hz.
+    pub fn recording() -> Recording {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sprcmtrd/tests/data/fault_2013.cfg");
+        Recording::new(Comtrade::open(path).unwrap())
+    }
+
+    fn close(a: (f64, f64), b: (f64, f64)) -> bool {
+        (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9
+    }
+
+    #[test]
+    fn can_be_shared_between_threads() {
+        fn shared<T: Send + Sync>() {}
+        shared::<Recording>();
+        shared::<Comtrade>();
+    }
+
+    #[test]
+    fn starts_with_everything_and_the_trigger() {
+        let mut rec = recording();
+        assert_eq!(rec.view, rec.data.time_span());
+        assert_eq!(rec.cursor, 0.0);
+        let n = rec.n_channels();
+        assert!(rec.visible_mut(n - 1).is_some());
+        assert!(rec.visible_mut(n).is_none());
+    }
+
+    #[test]
+    fn zoom_keeps_the_cursor_in_place() {
+        let mut rec = recording();
+        let (a, b) = rec.view;
+        rec.set_cursor(0.5);
+        rec.zoom(0.5);
+        let c = rec.cursor;
+        assert!(
+            close(rec.view, (c - (c - a) / 2.0, c + (b - c) / 2.0)),
+            "{:?}",
+            rec.view
+        );
+        // Not beyond the recording, not below a few samples.
+        rec.zoom(100.0);
+        assert!(close(rec.view, (a, b)));
+        rec.zoom(1e-12);
+        assert!((rec.view.1 - rec.view.0 - rec.min_span()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pan_stops_at_the_ends_and_takes_the_cursor_along() {
+        let mut rec = recording();
+        let (first, last) = rec.view;
+        rec.zoom(0.1);
+        let span = rec.view.1 - rec.view.0;
+        rec.pan(1.0);
+        assert!((rec.view.0..=rec.view.1).contains(&rec.cursor));
+        rec.pan(100.0);
+        assert!(close(rec.view, (last - span, last)));
+        rec.pan(-100.0);
+        assert!(close(rec.view, (first, first + span)));
+        assert!((rec.view.0..=rec.view.1).contains(&rec.cursor));
+    }
+
+    #[test]
+    fn cursor_moves_from_sample_to_sample() {
+        let mut rec = recording();
+        // Zoomed in, 1 % of the window is less than a sample.
+        rec.zoom(1e-12);
+        let i = rec.data.index_at(rec.cursor).unwrap();
+        rec.move_cursor(1.0);
+        assert_eq!(rec.cursor, rec.data.time()[i + 1]);
+        rec.move_cursor(-1.0);
+        assert_eq!(rec.cursor, rec.data.time()[i]);
+        // Outside the window, the window follows.
+        rec.set_cursor(f64::MAX);
+        assert_eq!(rec.cursor, rec.data.time_span().1);
+        assert!((rec.view.0..=rec.view.1).contains(&rec.cursor));
+    }
+
+    #[test]
+    fn grouped_rows_hold_the_shown_phases() {
+        let mut rec = recording();
+        rec.visible_analog.fill(true);
+        let single = rec.analog_rows(false);
+        assert!(single.iter().all(|row| row.len() == 1));
+        let grouped = rec.analog_rows(true);
+        assert!(grouped.len() < single.len());
+        assert_eq!(grouped.concat().len(), single.len());
+        // A hidden phase leaves its group.
+        let hidden = grouped[0][0];
+        rec.visible_analog[hidden] = false;
+        assert!(!rec.analog_rows(true).concat().contains(&hidden));
     }
 }

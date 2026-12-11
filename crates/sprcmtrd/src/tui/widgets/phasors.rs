@@ -19,7 +19,7 @@ use crate::analysis::sequence;
 use crate::comtrade::AnalogChannel;
 use crate::format::{si, table, time};
 use crate::tui::app::App;
-use crate::tui::recording::Recording;
+use crate::view::Recording;
 
 /// Highest harmonic order with a column of its own (the harmonics view
 /// shows 1 … 9 too); the THD covers all orders below half the sample rate.

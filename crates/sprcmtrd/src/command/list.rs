@@ -76,10 +76,16 @@ fn list(dir: &Path, recursive: bool, filters: Filters, sort: Option<SortKey>) ->
         let dir = dir.to_path_buf();
         std::thread::spawn(move || {
             // Stopping early only happens when nobody is listening any more.
-            search::search(&dir, recursive, &filters, &mut |found| match tx.send(found) {
-                Ok(()) => ControlFlow::Continue(()),
-                Err(_) => ControlFlow::Break(()),
-            })
+            search::search(
+                &dir,
+                recursive,
+                &filters,
+                &|| false,
+                &mut |found| match tx.send(found) {
+                    Ok(()) => ControlFlow::Continue(()),
+                    Err(_) => ControlFlow::Break(()),
+                },
+            )
         })
     };
 

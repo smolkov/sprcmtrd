@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, ListState};
 
 use crate::tui::app::{App, Focus};
-use crate::tui::recording::Recording;
+use crate::view::Recording;
 
 /// Preferred sidebar width for `rec`.
 pub fn width(rec: &Recording) -> u16 {

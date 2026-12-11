@@ -12,13 +12,13 @@ use ratatui::widgets::canvas::{Canvas, Line as CanvasLine, Points};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::time_axis::{self, column_of, cursor_label};
-use crate::analysis::harmonics;
-use crate::analysis::rms::{self, Dc};
-use crate::comtrade::{Cell, decimated_segments};
+use crate::analysis::rms::Dc;
+use crate::comtrade::Cell;
 use crate::format::{si, time};
-use crate::tui::app::{App, Focus, PlotView};
+use crate::tui::app::{App, Focus, view_action};
 use crate::tui::keys::Action;
-use crate::tui::recording::Recording;
+use crate::view::plot::{group_name, trace_label};
+use crate::view::{PlotView, Recording, Trace, TraceOptions};
 
 /// Width of the label column left of each plot.
 const GUTTER: u16 = 16;
@@ -158,7 +158,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         if let Some((members, order)) = analog.get(item) {
             // Shade by row position, so shades don't swap while scrolling.
             let selected = members.contains(&app.selected);
-            let style = (cursor_idx, theme.plot_background(item), selected);
+            let style = (theme.plot_background(item), selected);
             analog_plot(f, row, app, rec, (members, *order), style);
         } else {
             let b = binary[item - analog.len()];
@@ -284,7 +284,7 @@ fn view_tabs(app: &App, rec: Option<&Recording>, level: TabLevel) -> Vec<Span<'s
         if i > 0 && level.inactive {
             spans.push(Span::styled(if level.short { " " } else { " │ " }, muted));
         }
-        let key = app.keymap.label(view.action());
+        let key = app.keymap.label(view_action(view));
         let name = view_name(view, app.rms_dc);
         let available = rec.is_none_or(|r| view.available(r).is_ok());
         if view == app.plot_view {
@@ -485,99 +485,6 @@ fn centered_text(f: &mut Frame, area: Rect, text: &str, style: Style) {
     );
 }
 
-/// The segments to draw and the value at the cursor of one trace.
-type Trace = (Vec<Vec<(f64, f64)>>, Option<f64>);
-
-/// The trace of channel `i` in the current view: samples, sliding RMS, or
-/// harmonic `order` (RMS for 1, % of the fundamental above).
-fn trace(
-    app: &App,
-    rec: &Recording,
-    i: usize,
-    order: Option<usize>,
-    columns: usize,
-    cursor_idx: Option<usize>,
-) -> Trace {
-    let ch = rec.data.analog(i).expect("visible channel exists");
-    let (t0, t1) = rec.view;
-    // One extra sample on each side so lines reach the plot edges.
-    let range = rec.data.index_range(t0, t1);
-    let range = range.start.saturating_sub(1)..(range.end + 1).min(rec.data.len());
-    let time = rec.data.time();
-    let is_rms = app.plot_view == PlotView::Rms;
-    let rms_of = |range| rms::sliding(ch, time, range, |k| rec.rms_seconds(k), app.rms_dc, app.side);
-    let harmonic_at = |points: &[usize], h: usize| -> Vec<Option<f64>> {
-        let ords: &[usize] = if h == 1 { &[1] } else { &[1, h] };
-        harmonics::sliding(ch, time, points, |k| rec.rms_seconds(k), ords, app.side)
-            .into_iter()
-            .map(|v| match (h, v[0], v.get(1).copied().flatten()) {
-                (1, x, _) => x,
-                (_, Some(f), Some(x)) if f > 0.0 => Some(x / f * 100.0),
-                _ => None,
-            })
-            .collect()
-    };
-    let segments = match order {
-        Some(h) => {
-            // A DFT per point: only the points drawn, one per dot column.
-            let points = plot_points(range, columns);
-            let values = harmonic_at(&points, h);
-            point_segments(time, &points, &values)
-        }
-        None if is_rms => {
-            let series = rms_of(range.clone());
-            decimated_segments(time, range.clone(), (t0, t1), columns, |k| series[k - range.start])
-        }
-        None => ch.plot_segments(time, range, (t0, t1), columns, app.side),
-    };
-    let value = cursor_idx.and_then(|k| match order {
-        Some(h) => harmonic_at(&[k], h).first().copied().flatten(),
-        None if is_rms => rms_of(k..k + 1).first().copied().flatten(),
-        None => ch.value_on(k, app.side),
-    });
-    (segments, value)
-}
-
-/// The short name of a trace in a group: its phase (`A`, `L1`, `N`), else
-/// its id.
-fn trace_label(info: &crate::comtrade::AnalogInfo) -> String {
-    let phase = info.phase.trim();
-    if phase.is_empty() {
-        info.id.clone()
-    } else {
-        phase.to_owned()
-    }
-}
-
-/// The name of a plot row: the channel id, or for a group the common start
-/// of its ids and the members' phases (`I ABCN` for IA IB IC IN, `iL L1 L2
-/// L3` for iL1 iL2 iL3), else the ids.
-fn group_name(infos: &[&crate::comtrade::AnalogInfo]) -> String {
-    if infos.len() == 1 {
-        return infos[0].id.clone();
-    }
-    let first = &infos[0].id;
-    let common: String = first
-        .char_indices()
-        .map(|(k, _)| &first[..=k])
-        .take_while(|prefix| infos.iter().all(|info| info.id.starts_with(*prefix)))
-        .last()
-        .unwrap_or("")
-        .trim_end_matches([' ', '_', '-'])
-        .to_owned();
-    let labels: Vec<String> = infos.iter().map(|info| trace_label(info)).collect();
-    let phases = if labels.iter().all(|l| l.chars().count() == 1) {
-        labels.concat()
-    } else {
-        labels.join(" ")
-    };
-    if common.is_empty() {
-        infos.iter().map(|info| info.id.as_str()).collect::<Vec<_>>().join(" ")
-    } else {
-        format!("{common} {phases}")
-    }
-}
-
 /// Draws the analog channels `members` into one row of `area` (gutter and
 /// plot) on `background`; with `order`, that harmonic order over time. Several
 /// members share the plot and its y range, each named at its right end and at
@@ -589,7 +496,7 @@ fn analog_plot(
     app: &App,
     rec: &Recording,
     (members, order): (&[usize], Option<usize>),
-    (cursor_idx, background, selected): (Option<usize>, Color, bool),
+    (background, selected): (Color, bool),
 ) {
     let theme = &app.theme;
     // Shade the whole row, so gutter and plot read as one band.
@@ -610,26 +517,18 @@ fn analog_plot(
         .zip(&infos)
         .map(|(&i, info)| theme.channel(&info.phase, i))
         .collect();
+    let options = TraceOptions {
+        view: app.plot_view,
+        rms_dc: app.rms_dc,
+        order: order.unwrap_or(1),
+        side: app.side,
+        columns,
+    };
     let traces: Vec<Trace> = members
         .iter()
-        .map(|&i| trace(app, rec, i, order, columns, cursor_idx))
+        .map(|&i| rec.trace(i, &options).expect("visible channel exists"))
         .collect();
-
-    let from_zero = app.plot_view == PlotView::Rms || order.is_some();
-    let (lo, hi) = traces
-        .iter()
-        .flat_map(|(segments, _)| segments.iter().flatten())
-        .filter(|p| p.0 >= t0 && p.0 <= t1)
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-            (lo.min(p.1), hi.max(p.1))
-        });
-    // From 0 in the RMS view, so a steady value doesn't look like a large swing.
-    let (lo, hi) = match (lo.is_finite(), hi - lo) {
-        _ if from_zero => (0.0, if hi > 1e-12 { hi * 1.05 } else { 1.0 }),
-        (false, _) => (-1.0, 1.0),
-        (true, d) if d < 1e-12 => (lo - 1.0, hi + 1.0),
-        (true, d) => (lo - d * 0.05, hi + d * 0.05),
-    };
+    let (lo, hi) = rec.value_range(&traces, app.plot_view);
 
     // Gutter: name, value at the cursor (one line per trace), value range.
     let ids = group_name(&infos);
@@ -647,12 +546,12 @@ fn analog_plot(
     }];
     let show = |v: Option<f64>| v.map_or_else(|| "-".into(), si);
     if members.len() == 1 {
-        lines.push(Line::from(format!("▸ {}", show(traces[0].1))));
+        lines.push(Line::from(format!("▸ {}", show(traces[0].value))));
     } else {
-        for ((info, (_, value)), &color) in infos.iter().zip(&traces).zip(&colors) {
+        for ((info, trace), &color) in infos.iter().zip(&traces).zip(&colors) {
             lines.push(Line::from(vec![
                 Span::styled(trace_label(info), Style::new().fg(color)),
-                Span::raw(format!(" ▸ {}", show(*value))),
+                Span::raw(format!(" ▸ {}", show(trace.value))),
             ]));
         }
     }
@@ -697,10 +596,10 @@ fn analog_plot(
         t1 - (width + 1.0) * cell,
         traces
             .iter()
-            .map(|(segments, _)| segments.iter().flatten().rfind(|p| p.0 <= t1).map(|p| p.1))
+            .map(|t| t.segments.iter().flatten().rfind(|p| p.0 <= t1).map(|p| p.1))
             .collect(),
     );
-    let at_cursor = place(cursor_t + cell, traces.iter().map(|(_, v)| *v).collect());
+    let at_cursor = place(cursor_t + cell, traces.iter().map(|t| t.value).collect());
     let plot = Canvas::default()
         .marker(Marker::Braille)
         .background_color(background)
@@ -715,8 +614,8 @@ fn analog_plot(
                 ctx.draw(&CanvasLine::new(t0, 0.0, t1, 0.0, zero));
             }
             ctx.layer();
-            for ((segments, _), &color) in traces.iter().zip(&colors) {
-                for seg in segments {
+            for (trace, &color) in traces.iter().zip(&colors) {
+                for seg in &trace.segments {
                     if seg.len() == 1 {
                         ctx.draw(&Points { coords: seg, color });
                     }
@@ -739,36 +638,6 @@ fn analog_plot(
             }
         });
     f.render_widget(plot, canvas);
-}
-
-/// Samples of `range` to compute and draw: all of them when they fit in one
-/// per braille dot column (`columns`, two per character), else one per dot
-/// column, evenly spread.
-pub(super) fn plot_points(range: std::ops::Range<usize>, columns: usize) -> Vec<usize> {
-    let n = range.len();
-    let wanted = columns.max(2);
-    if n <= wanted {
-        return range.collect();
-    }
-    (0..wanted).map(|k| range.start + k * (n - 1) / (wanted - 1)).collect()
-}
-
-/// Line segments of `values` at the samples `points`; a missing value ends a
-/// segment.
-fn point_segments(time: &[f64], points: &[usize], values: &[Option<f64>]) -> Vec<Vec<(f64, f64)>> {
-    let mut segments = Vec::new();
-    let mut current = Vec::new();
-    for (&k, v) in points.iter().zip(values) {
-        match v {
-            Some(v) => current.push((time[k], *v)),
-            None if !current.is_empty() => segments.push(std::mem::take(&mut current)),
-            None => {}
-        }
-    }
-    if !current.is_empty() {
-        segments.push(current);
-    }
-    segments
 }
 
 /// Draws binary channel `i`; the one selected in the sidebar is marked with `▶`.

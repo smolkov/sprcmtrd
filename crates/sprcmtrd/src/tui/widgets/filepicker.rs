@@ -8,7 +8,7 @@ use ratatui::widgets::{Paragraph, Row, Table, TableState};
 
 use super::{centered, overlay_block};
 use crate::tui::app::App;
-use crate::tui::picker::{Picker, PickerEntry};
+use crate::view::{Picker, PickerEntry};
 
 const SPINNER: [char; 4] = ['◐', '◓', '◑', '◒'];
 

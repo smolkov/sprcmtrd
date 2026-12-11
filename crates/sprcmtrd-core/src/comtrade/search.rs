@@ -86,7 +86,8 @@ pub enum Found {
 
 /// Searches `dir` (and its subdirectories when `recursive`) for recordings
 /// that pass `filters`, and calls `f` for each and for every directory
-/// entered. Returning [`ControlFlow::Break`] from `f` stops the search.
+/// entered. Returning [`ControlFlow::Break`] from `f` stops the search, and
+/// so does `stop`, asked before each recording is read.
 ///
 /// Reads the configuration of each recording, so it can take long: run it
 /// where it doesn't block the interface.
@@ -94,9 +95,11 @@ pub fn search(
     dir: &Path,
     recursive: bool,
     filters: &Filters,
+    stop: &dyn Fn() -> bool,
     f: &mut dyn FnMut(Found) -> ControlFlow<()>,
 ) -> Result<ControlFlow<()>> {
     discover::walk(dir, recursive, &mut |visit| match visit {
+        _ if stop() => ControlFlow::Break(()),
         Visit::Dir(d) => f(Found::Dir(d.to_path_buf())),
         Visit::Recording(rec) => {
             if filters.name.as_ref().is_some_and(|re| !re.is_match(&rec.name())) {
@@ -124,7 +127,7 @@ mod tests {
     fn names(filters: &Filters) -> Vec<String> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sprcmtrd/tests/data");
         let mut names = Vec::new();
-        let flow = search(&dir, false, filters, &mut |found| {
+        let flow = search(&dir, false, filters, &|| false, &mut |found| {
             if let Found::Recording(entry) = found {
                 names.push(entry.name);
             }
@@ -168,7 +171,7 @@ mod tests {
     fn stops_when_told() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sprcmtrd/tests/data");
         let mut calls = 0;
-        let flow = search(&dir, true, &Filters::default(), &mut |_| {
+        let flow = search(&dir, true, &Filters::default(), &|| false, &mut |_| {
             calls += 1;
             ControlFlow::Break(())
         });

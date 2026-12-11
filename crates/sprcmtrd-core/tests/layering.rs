@@ -22,6 +22,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("analysis", &["comtrade"]),
     ("format", &["comtrade"]),
     ("select", &["analysis", "comtrade", "format"]),
+    ("view", &["analysis", "comtrade", "error"]),
 ];
 
 fn root() -> &'static Path {
