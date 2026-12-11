@@ -1023,6 +1023,13 @@ mod tests {
         assert!(screen.contains("1 / 2 · 3 entries · circuit: LINE 4 "), "{screen}");
         let screen = render(&app_with_search(true, "trip relay"), 110, 24);
         assert!(screen.contains(" · channel: TRIP_A · device: RELAY 21 "), "{screen}");
+        let screen = render(&app_with_search(true, "sotuh"), 110, 24);
+        assert!(screen.contains("no exact match · 1 similar  "), "{screen}");
+        let screen = render(&app_with_search(true, "realy"), 110, 24);
+        assert!(
+            screen.contains("no exact match · 2 similar · device: RELAY 21 "),
+            "{screen}"
+        );
         let screen = render(&app_with_search(true, "south"), 110, 24);
         assert!(screen.contains("1 / 1 · 3 entries  "), "{screen}");
     }

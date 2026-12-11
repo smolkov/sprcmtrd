@@ -1,7 +1,7 @@
 # Smart search in the file picker
 
 - RFC: 0005
-- Status: accepted
+- Status: done
 - Spec: [File picker overlay](../spec.md#file-picker-overlay)
 
 ## Summary
@@ -149,7 +149,7 @@ much in channel lists.
    - Result: best first, stable selection, highlight, reason in the bottom line
    - Tests: ranks and selection in core; render tests
 3. **Similar names**
-   - Status: todo
+   - Status: done
    - Files: core `view/query.rs`; `widgets/filepicker.rs`
    - Result: a typing error still finds the station
    - Tests: the one-letter rule; exact matches replace similar ones

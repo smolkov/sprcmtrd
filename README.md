@@ -910,6 +910,9 @@ Opens at start when no file is given, and with `o`.
   device, then elsewhere in these or the start time, then circuits and channels.
   Matched text is highlighted; the bottom line names a matching device, circuit
   or channel of the selected entry (`circuit: LINE 4`).
+- When nothing matches, names one letter off are shown (`sustation` finds
+  `SUBSTATION B`; words of 5 letters or more), and the bottom line says
+  `no exact match · 3 similar`.
 - Start with `/` for a regular expression on the path, e.g.
   `/^station_b/.*2026`.
 - `↑`/`↓` select, `Ctrl+↑`/`Ctrl+↓` or `PgUp`/`PgDn` move 10 entries, `Home`/`End`

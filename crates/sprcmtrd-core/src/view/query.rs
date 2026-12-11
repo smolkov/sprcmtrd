@@ -183,6 +183,19 @@ impl Query {
         }
     }
 
+    /// The query that also finds names one letter off, for typing errors.
+    /// `None` when that finds nothing more.
+    pub fn similar(&self) -> Option<Self> {
+        let Kind::Words(words) = &self.0 else {
+            return None;
+        };
+        let mut words = words.clone();
+        for w in &mut words {
+            w.similar = w.text.split(' ').any(allows_typo);
+        }
+        words.iter().any(|w| w.similar).then_some(Self(Kind::Words(words)))
+    }
+
     /// How well an entry with these `fields` matches: as well as the worst
     /// word. `None` when it doesn't.
     pub fn rank(&self, fields: &Fields) -> Option<Rank> {
@@ -242,6 +255,8 @@ struct Word {
     spaced: String,
     /// The only field to search.
     field: Option<Field>,
+    /// Similar names match too.
+    similar: bool,
 }
 
 impl Word {
@@ -253,6 +268,7 @@ impl Word {
             spaced: format!(" {text}"),
             text,
             field,
+            similar: false,
         })
     }
 
@@ -264,7 +280,37 @@ impl Word {
     }
 
     fn is_in(&self, fields: &Fields, field: Field) -> bool {
-        fields.text(field).contains(&self.text)
+        self.matches(fields.text(field), field)
+    }
+
+    /// Whether the converted `text` of `field`, or a line of it, matches.
+    fn matches(&self, text: &str, field: Field) -> bool {
+        text.contains(&self.text) || (self.similar && self.resembles(text, field))
+    }
+
+    /// Whether the words of a line of `text` differ from this one's by no
+    /// more than typing errors.
+    fn resembles(&self, text: &str, field: Field) -> bool {
+        // Channel lists are long and their names short: too much would match.
+        if matches!(field, Field::Date | Field::Channel) {
+            return false;
+        }
+        text.split('\n').any(|line| {
+            let mut from = line.split(' ');
+            loop {
+                let mut names = from.clone();
+                if self
+                    .text
+                    .split(' ')
+                    .all(|w| names.next().is_some_and(|n| is_similar(w, n)))
+                {
+                    return true;
+                }
+                if from.next().is_none() {
+                    return false;
+                }
+            }
+        })
     }
 
     /// The best rank in any field.
@@ -305,9 +351,35 @@ impl Word {
             return None;
         }
         self.fields().find_map(|f| {
-            let line = fields.text(f).split('\n').position(|l| l.contains(&self.text))?;
+            let line = fields.text(f).split('\n').position(|l| self.matches(l, f))?;
             Some((f, fields.shown(f).split('\n').nth(line)?))
         })
+    }
+}
+
+/// Whether a word is long enough that one letter may be wrong.
+fn allows_typo(word: &str) -> bool {
+    word.chars().filter(|c| c.is_alphabetic()).count() >= 5
+}
+
+/// Whether `name` is the `word`, or a typing error away from it.
+fn is_similar(word: &str, name: &str) -> bool {
+    word == name || (allows_typo(word) && one_letter_apart(word, name))
+}
+
+/// Whether one letter is wrong, missing or extra, or two neighbors are
+/// swapped.
+fn one_letter_apart(a: &str, b: &str) -> bool {
+    let same = a.chars().zip(b.chars()).take_while(|(x, y)| x == y);
+    let start: usize = same.map(|(x, _)| x.len_utf8()).sum();
+    let (a, b) = (&a[start..], &b[start..]);
+    let same = a.chars().rev().zip(b.chars().rev()).take_while(|(x, y)| x == y);
+    let end: usize = same.map(|(x, _)| x.len_utf8()).sum();
+    let (mut a, mut b) = (a[..a.len() - end].chars(), b[..b.len() - end].chars());
+    match (a.next(), a.next(), b.next(), b.next()) {
+        (Some(_), None, Some(_), None) | (Some(_), None, None, _) | (None, _, Some(_), None) => true,
+        (Some(a1), Some(a2), Some(b1), Some(b2)) => (a1, a2) == (b2, b1) && a.next().is_none() && b.next().is_none(),
+        _ => false,
     }
 }
 
@@ -541,6 +613,79 @@ pub(super) mod tests {
         // 4 is in the name too; asked for by field it counts.
         assert!(reasons("4").is_empty());
         assert_eq!(reasons("circuit:4"), ["circuit: LINE 4"]);
+    }
+
+    #[test]
+    fn one_letter_may_differ() {
+        for (a, b) in [
+            ("sustation", "substation"),
+            ("subbstation", "substation"),
+            ("ubstation", "substation"),
+            ("substatio", "substation"),
+            ("substatian", "substation"),
+            ("subtsation", "substation"),
+            ("usbstation", "substation"),
+        ] {
+            assert!(is_similar(a, b) && is_similar(b, a), "{a} {b}");
+        }
+        for (a, b) in [
+            ("sutation", "substation"),
+            ("sbustatoin", "substation"),
+            ("tubstatian", "substation"),
+            ("substa", "substation"),
+            // Three letters in another order.
+            ("northen", "nrotehn"),
+            // Too short.
+            ("line", "lime"),
+            ("trip", "tripp"),
+        ] {
+            assert!(!is_similar(a, b), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn similar_names_are_found() {
+        let similar = |query: &str| {
+            let query = Query::parse(query).unwrap().similar();
+            query.is_some_and(|q| q.rank(&fields()).is_some())
+        };
+        for q in [
+            "sustation",
+            "sustation 2026 trip",
+            "sustation_b",
+            r#""sustation b""#,
+            "station:sustation",
+            "realy",
+            "device:relai21",
+        ] {
+            assert!(similar(q), "{q}");
+            assert!(!matches(q), "{q}");
+        }
+        for q in [
+            "",
+            "2026",
+            "lime",
+            // The other words as usual.
+            "sustation nothing",
+            "sustation 2027",
+            "sustation_c",
+            // Not in this field, not in channels.
+            "device:sustation",
+            "name:sustation",
+            "channel:tripp_a",
+            "/sustation",
+        ] {
+            assert!(!similar(q), "{q}");
+        }
+        // Circuits too, and the whole column is highlighted.
+        let config = config("S", "R", "NORTHERN 4", "T");
+        let f = Fields::of_recording("northern/a.cfg", "", &config);
+        let query = Query::parse("circuit:northen").unwrap().similar().unwrap();
+        assert_eq!(query.reasons(&f), [(Field::Circuit, "NORTHERN 4")]);
+        assert!(query.highlights(&f, Field::Name).is_empty());
+        let query = Query::parse("northen").unwrap().similar().unwrap();
+        assert_eq!(query.highlights(&f, Field::Name), vec![0..f.shown(Field::Name).len()]);
+        assert!(query.reasons(&f).is_empty());
     }
 
     #[test]

@@ -13,7 +13,7 @@ predictable for everyone involved.
 | [0002](0002-chrono-to-jiff.md) | Replace `chrono` with `jiff` | done |
 | [0003](0003-release-crates-io.md) | Publish on crates.io from the release workflow | done |
 | [0004](0004-workspace-core-crate.md) | Workspace with `sprcmtrd-core` and `sprcmtrd` | done |
-| [0005](0005-smart-picker-search.md) | Smart search in the file picker | accepted |
+| [0005](0005-smart-picker-search.md) | Smart search in the file picker | done |
 
 
 

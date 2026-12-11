@@ -1341,6 +1341,11 @@ help overlay are generated from it.
   accent already. Text that matches only in the converted form is highlighted as
   a whole column. The bottom line adds `· device: …`, `· circuit: …` or
   `· channel: …` for the selected entry when a word matched only there.
+- Similar names, only when no entry matches: words of 5 letters or more may
+  differ by one letter (wrong, missing, extra, or two swapped) from a word of
+  `name`, `station`, `device` or `circuit`; other words must match as usual. The
+  bottom line then says `no exact match · 3 similar`. The first exact match of
+  a running scan replaces them.
 - A query starting with `/` is a regex on the relative path (invalid regex shows
   an error in the overlay, list stays unchanged).
 - Each row: file name, station, start time, #channels (from `.cfg` only).

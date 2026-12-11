@@ -106,6 +106,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, p: &Picker) {
             "0 entries".to_owned()
         } else if p.filtered.is_empty() {
             format!("none of {} entries match", p.entries.len())
+        } else if p.only_similar() {
+            format!("no exact match · {} similar", p.filtered.len())
         } else if p.filtered.len() == p.entries.len() {
             format!("{position} entries")
         } else {

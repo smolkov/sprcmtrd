@@ -102,12 +102,23 @@ pub struct Picker {
     pub valid_only: bool,
     /// The parsed `query`, the last valid one.
     parsed: Query,
+    /// The query for similar names, while `parsed` finds nothing.
+    similar: Option<Query>,
     /// Number of the scan that fills it.
     pub generation: u64,
 }
 
 /// Sort key of an entry: `None` for directories, which come first.
 type Order = Option<Rank>;
+
+/// The sort key of `entry`, `None` when it doesn't match `query`.
+fn order(query: &Query, entry: &PickerEntry) -> Option<Order> {
+    let rank = query.rank(entry.fields())?;
+    Some(match entry {
+        PickerEntry::Dir { .. } => None,
+        PickerEntry::Recording { .. } => Some(rank),
+    })
+}
 
 impl Picker {
     /// An empty picker for `dir`, filtered by `query`, to be filled by scan
@@ -126,6 +137,7 @@ impl Picker {
             recursive,
             valid_only,
             parsed: Query::default(),
+            similar: None,
             generation,
         };
         p.refilter();
@@ -144,8 +156,20 @@ impl Picker {
             }
         }
         self.error = None;
+        self.similar = None;
+        self.filter(&self.parsed.clone());
+        if self.filtered.is_empty()
+            && let Some(query) = self.parsed.similar()
+        {
+            self.filter(&query);
+            self.similar = Some(query);
+        }
+    }
+
+    /// Lists the entries that match `query` and selects the first.
+    fn filter(&mut self, query: &Query) {
         let entries = self.entries.iter().enumerate();
-        let mut found: Vec<_> = entries.filter_map(|(i, e)| Some((self.order_of(e)?, i))).collect();
+        let mut found: Vec<_> = entries.filter_map(|(i, e)| Some((order(query, e)?, i))).collect();
         found.sort();
         (self.order, self.filtered) = found.into_iter().unzip();
         self.selected = 0;
@@ -154,7 +178,15 @@ impl Picker {
 
     /// Adds a scanned entry, comparing only the new one (scans can be large).
     pub fn push(&mut self, entry: PickerEntry) {
-        if let Some(order) = self.order_of(&entry) {
+        let exact = order(&self.parsed, &entry);
+        if exact.is_some() && self.similar.take().is_some() {
+            // The first exact match replaces the similar ones.
+            self.order.clear();
+            self.filtered.clear();
+            self.selected = 0;
+            self.moved = false;
+        }
+        if let Some(order) = exact.or_else(|| order(self.similar.as_ref()?, &entry)) {
             let at = self.order.partition_point(|o| *o <= order);
             if self.moved && at <= self.selected {
                 self.selected += 1;
@@ -165,15 +197,6 @@ impl Picker {
         self.entries.push(entry);
     }
 
-    /// The sort key of `entry`, `None` when it doesn't match.
-    fn order_of(&self, entry: &PickerEntry) -> Option<Order> {
-        let rank = self.parsed.rank(entry.fields())?;
-        Some(match entry {
-            PickerEntry::Dir { .. } => None,
-            PickerEntry::Recording { .. } => Some(rank),
-        })
-    }
-
     /// Moves the selection to the position `to` in the list, or to its end.
     /// It stays on that entry when better ones arrive.
     pub fn select(&mut self, to: usize) {
@@ -181,9 +204,15 @@ impl Picker {
         self.moved = !self.filtered.is_empty();
     }
 
-    /// The query in use: the last valid one.
+    /// The query that found the list: the last valid one, or the one for
+    /// similar names.
     pub fn parsed(&self) -> &Query {
-        &self.parsed
+        self.similar.as_ref().unwrap_or(&self.parsed)
+    }
+
+    /// Whether the list has only similar names, as nothing matches exactly.
+    pub fn only_similar(&self) -> bool {
+        self.similar.is_some() && !self.filtered.is_empty()
     }
 
     /// The selected entry.
@@ -319,6 +348,35 @@ mod tests {
         }
         p.select(9);
         assert_eq!(p.selected, 1);
+    }
+
+    #[test]
+    fn exact_matches_replace_similar_ones() {
+        let mut p = Picker::new(PathBuf::from("/"), "northen".into(), true, false, 1);
+        let push = |p: &mut Picker, name: &str| {
+            p.push(PickerEntry::recording(name.into(), name.into(), Err(String::new())));
+        };
+        for name in ["northern_1", "south", "northern_2"] {
+            push(&mut p, name);
+        }
+        assert_eq!(names(&p), ["northern_1", "northern_2"]);
+        p.select(1);
+        assert!(p.only_similar());
+        push(&mut p, "northen_3");
+        push(&mut p, "northern_4");
+        assert_eq!((names(&p), p.selected), (vec!["northen_3"], 0));
+        assert!(!p.only_similar());
+        // The same when filtering all at once.
+        p.refilter();
+        assert_eq!(names(&p), ["northen_3"]);
+        p.query = "nprthern".into();
+        p.refilter();
+        assert!(p.only_similar());
+        assert_eq!(names(&p), ["northern_1", "northern_2", "northern_4"]);
+        // Nothing similar either.
+        p.query = "western".into();
+        p.refilter();
+        assert!(p.filtered.is_empty() && !p.only_similar());
     }
 
     /// Goal: under 50 ms per key. Measure with
