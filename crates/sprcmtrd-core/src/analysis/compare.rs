@@ -12,7 +12,8 @@ use std::ops::Range;
 
 use super::Complex;
 use super::fault;
-use super::phasor::{self, Window};
+use super::impedance::{Phases, unit_factor};
+use super::phasor::{self, Polar, Window};
 use crate::comtrade::{AnalogChannel, Comtrade, Side};
 
 /// How the time axes of A and B are aligned.
@@ -41,12 +42,10 @@ impl Align {
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum AlignError {
     /// The time spans have no common part.
-    #[error(
-        "the recordings don't overlap in time (B is {0:+.3} s from A); use --align trigger or --align fault, or --shift"
-    )]
+    #[error("the recordings don't overlap in time (B is {0:+.3} s from A)")]
     NoOverlap(f64),
     /// No fault found in a recording (`A` or `B`).
-    #[error("no fault found in {0}; use --align time or --align trigger")]
+    #[error("no fault found in {0}")]
     NoFault(&'static str),
 }
 
@@ -172,6 +171,48 @@ pub struct Aligned<'a> {
     pub offset: f64,
 }
 
+impl Aligned<'_> {
+    /// B's window that ends when the window `wa` of A does, see [`window_b`].
+    pub fn window_b(&self, wa: &Window, cycles: f64) -> Option<Window> {
+        window_b(self.b, self.a.time()[wa.end] - self.offset, cycles, wa.frequency)
+    }
+
+    /// Phasor (peak) of B's channel `ch` over B's window `wb`, in A's time
+    /// frame.
+    pub fn phasor_b(&self, ch: &AnalogChannel, wb: Option<&Window>, side: Side) -> Option<Complex> {
+        let w = wb?;
+        let p = phasor::phasor(ch, self.b.time(), w, side).ok()?;
+        Some(rotate(p, self.offset, w.frequency))
+    }
+
+    /// Phasors (peak) of A and of B for each pair over the windows `wa` and
+    /// `wb`, B's in A's time frame and unit.
+    pub fn phasors(
+        &self,
+        pairs: &[Pair],
+        wa: &Window,
+        wb: Option<&Window>,
+        side: Side,
+    ) -> Vec<(Option<Complex>, Option<Complex>)> {
+        pairs
+            .iter()
+            .map(|p| {
+                let pa = phasor::phasor(p.a, self.a.time(), wa, side).ok();
+                let pb = self.phasor_b(p.b, wb, side).map(|x| x.scale(p.scale));
+                (pa, pb)
+            })
+            .collect()
+    }
+
+    /// B − A of a pair at A's sample `i`, B interpolated; `scale` is B's
+    /// factor to A's unit.
+    pub fn difference(&self, p: &Pair, scale: f64, i: usize, side: Side) -> Option<f64> {
+        let va = p.a.value_on(i, side)?;
+        let vb = value_at(p.b, self.b.time(), self.a.time()[i] - self.offset, side)?;
+        Some(vb * scale - va)
+    }
+}
+
 /// The `pairs` cycle by cycle: A's windows of `samples` samples end at every
 /// `step`-th sample of A within `range` (the first one where a whole window
 /// fits), B's windows of `cycles` cycles end at the same instant.
@@ -186,8 +227,7 @@ pub fn trend(
     frequency: f64,
     side: Side,
 ) -> Vec<TrendStep> {
-    let (a, b, d) = (ab.a, ab.b, ab.offset);
-    let end = range.end.min(a.len());
+    let end = range.end.min(ab.a.len());
     let first = range.start.max(samples.saturating_sub(1));
     if samples == 0 || step == 0 {
         return Vec::new();
@@ -200,20 +240,11 @@ pub fn trend(
                 samples,
                 frequency,
             };
-            let t = a.time()[last];
-            let wb = window_b(b, t - d, cycles, frequency);
-            let phasors = pairs
-                .iter()
-                .map(|p| {
-                    let pa = phasor::phasor(p.a, a.time(), &wa, side).ok();
-                    let pb = wb
-                        .as_ref()
-                        .and_then(|w| phasor::phasor(p.b, b.time(), w, side).ok())
-                        .map(|x| rotate(x, d, frequency).scale(p.scale));
-                    (pa, pb)
-                })
-                .collect();
-            TrendStep { time: t, phasors }
+            let wb = ab.window_b(&wa, cycles);
+            TrendStep {
+                time: ab.a.time()[last],
+                phasors: ab.phasors(pairs, &wa, wb.as_ref(), side),
+            }
         })
         .collect()
 }
@@ -222,9 +253,9 @@ pub fn trend(
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PairError {
     /// No analog channel id is in both.
-    #[error("A and B have no analog channel with the same id; pair them with --pair A_ID=B_ID,...")]
+    #[error("A and B have no analog channel with the same id")]
     NoCommon,
-    /// A channel of `--pair` doesn't exist.
+    /// A channel to pair doesn't exist.
     #[error("{which} has no analog channel '{id}'")]
     Unknown {
         /// `A` or `B`.
@@ -232,6 +263,72 @@ pub enum PairError {
         /// The id.
         id: String,
     },
+    /// The channels of a pair measure different things.
+    #[error("{} has the unit '{}' in A but {} has '{}' in B", .a.0, .a.1, .b.0, .b.1)]
+    Units {
+        /// Id and unit of A's channel.
+        a: (String, String),
+        /// Id and unit of B's channel.
+        b: (String, String),
+    },
+}
+
+impl<'a> Pair<'a> {
+    /// `a` and `b`, with the factor between their units.
+    pub fn new(a: &'a AnalogChannel, b: &'a AnalogChannel) -> Result<Self, PairError> {
+        let scale = unit_scale(&a.info.unit, &b.info.unit).ok_or_else(|| {
+            let id_unit = |ch: &AnalogChannel| (ch.info.id.clone(), ch.info.unit.clone());
+            PairError::Units {
+                a: id_unit(a),
+                b: id_unit(b),
+            }
+        })?;
+        Ok(Self { a, b, scale })
+    }
+}
+
+/// Factor from B's unit to A's: 1 for equal units, else both voltages or
+/// both currents.
+fn unit_scale(a: &str, b: &str) -> Option<f64> {
+    if a.trim() == b.trim() {
+        return Some(1.0);
+    }
+    match (unit_factor(a), unit_factor(b)) {
+        (Some((qa, fa)), Some((qb, fb))) if qa == qb => Some(fb / fa),
+        _ => None,
+    }
+}
+
+/// The pairs of the differential current: phases A, B, C of the current
+/// groups `a` and `b`, B in A's unit and inverted with `invert`.
+pub fn differential_pairs<'a>(a: &Phases<'a>, b: &Phases<'a>, invert: bool) -> [Pair<'a>; 3] {
+    let sign = if invert { -1.0 } else { 1.0 };
+    [0, 1, 2].map(|p| Pair {
+        a: a.channels[p],
+        b: b.channels[p],
+        scale: b.factor * sign / a.factor,
+    })
+}
+
+/// How B's phasor of a pair differs from A's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Deviation {
+    /// |B| / |A|.
+    pub ratio: f64,
+    /// Angle of B from A in degrees; `None` when B is below the floor.
+    pub angle: Option<f64>,
+}
+
+impl Deviation {
+    /// Of `b` from `a`; `None` when a value is missing or A is not above
+    /// `floor`: values of float residue mean nothing.
+    pub fn new(a: Option<Complex>, b: Option<Complex>, floor: f64) -> Option<Self> {
+        let (a, b) = (a.filter(|a| a.abs() > floor)?, b?);
+        Some(Self {
+            ratio: b.abs() / a.abs(),
+            angle: (b.abs() > floor).then(|| Polar::new(b, a.arg()).angle),
+        })
+    }
 }
 
 /// Analog channel pairs (positions in A and in B): the `explicit` pairs of
@@ -485,5 +582,24 @@ mod tests {
         assert!(internal.diff > 3900.0);
         assert!(internal.ratio().unwrap() > 1.9);
         assert_eq!(Differential::new(Complex::default(), Complex::default()).ratio(), None);
+    }
+
+    #[test]
+    fn units_of_a_pair() {
+        assert_eq!(unit_scale("A", " A "), Some(1.0));
+        assert_eq!(unit_scale("A", "kA"), Some(1000.0));
+        assert_eq!(unit_scale("kV", "A"), None);
+        assert_eq!(unit_scale("bar", "bar"), Some(1.0));
+    }
+
+    #[test]
+    fn deviation_ignores_residue() {
+        let p = |r: f64, degrees: f64| Some(Complex::from_polar(r, degrees.to_radians()));
+        let d = Deviation::new(p(2.0, 10.0), p(1.0, 40.0), 1e-3).unwrap();
+        assert!((d.ratio - 0.5).abs() < 1e-12);
+        assert!((d.angle.unwrap() - 30.0).abs() < 1e-9);
+        assert_eq!(Deviation::new(p(2.0, 0.0), p(1e-6, 40.0), 1e-3).unwrap().angle, None);
+        assert_eq!(Deviation::new(p(1e-6, 0.0), p(1.0, 0.0), 1e-3), None);
+        assert_eq!(Deviation::new(p(1.0, 0.0), None, 1e-3), None);
     }
 }

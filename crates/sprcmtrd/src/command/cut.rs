@@ -61,7 +61,7 @@ impl CutArgs {
         if !(first..=last).contains(&0.0) {
             outln!("  note: the trigger is outside the window; times stay relative to it")?;
         }
-        saved.print()?;
+        convert::print(&saved)?;
         Ok(())
     }
 }

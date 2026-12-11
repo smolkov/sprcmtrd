@@ -11,9 +11,9 @@ use super::chart::{self, LABEL_WIDTH};
 use super::trend::csv_name;
 use super::{group, step_grid, time_window, usage, window_at};
 use crate::analysis::Complex;
-use crate::analysis::compare::{self, Align, Aligned, Differential, Pair, window_b};
+use crate::analysis::compare::{self, Align, AlignError, Aligned, Deviation, Differential, Pair, PairError};
 use crate::analysis::fault::PHASES;
-use crate::analysis::impedance::{Quantity, unit_factor};
+use crate::analysis::impedance::Quantity;
 use crate::analysis::phasor::{self, Polar, Window};
 use crate::args::{AlignArg, CompareArgs, TableFormat, TrendStep};
 use crate::comtrade::{AnalogChannel, Comtrade, Side, decimated_segments, round12};
@@ -143,19 +143,7 @@ fn currents_of<'a>(c: &'a Comtrade, tokens: &[String], option: &str, name: &str)
     } else {
         group(c, tokens, option)?
     };
-    Ok(Phases::new(c, &g, Quantity::Current)?)
-}
-
-/// Factor from B's unit to A's: 1 for equal units, else both voltages or
-/// both currents.
-fn unit_scale(a: &str, b: &str) -> Option<f64> {
-    if a.trim() == b.trim() {
-        return Some(1.0);
-    }
-    match (unit_factor(a), unit_factor(b)) {
-        (Some((qa, fa)), Some((qb, fb))) if qa == qb => Some(fb / fa),
-        _ => None,
-    }
+    Ok(select::phases(c, &g, Quantity::Current)?)
 }
 
 /// An angle with one decimal in (-180, 180], without `-0.0`.
@@ -218,7 +206,7 @@ impl<'a> Setup<'a> {
         let pairs = if with_pairs {
             let ids = |c: &Comtrade| c.analog_channels().map(|ch| ch.info.id.clone()).collect::<Vec<_>>();
             let (ids_a, ids_b) = (ids(a), ids(b));
-            let mut pairs = compare::pairs(&str_refs(&ids_a), &str_refs(&ids_b), &args.pair).map_err(|e| anyhow!(e))?;
+            let mut pairs = compare::pairs(&str_refs(&ids_a), &str_refs(&ids_b), &args.pair).map_err(pair_error)?;
             if !args.channels.is_empty() {
                 let (only, binary) = select::channels(a, &args.channels)?;
                 if !binary.is_empty() {
@@ -231,17 +219,8 @@ impl<'a> Setup<'a> {
             }
             pairs
                 .iter()
-                .map(|&(pa, pb)| {
-                    let (ca, cb) = (analog(a, pa), analog(b, pb));
-                    let scale = unit_scale(&ca.info.unit, &cb.info.unit).with_context(|| {
-                        format!(
-                            "{} has the unit '{}' in A but {} has '{}' in B",
-                            ca.info.id, ca.info.unit, cb.info.id, cb.info.unit
-                        )
-                    })?;
-                    Ok(Pair { a: ca, b: cb, scale })
-                })
-                .collect::<anyhow::Result<_>>()?
+                .map(|&(pa, pb)| Pair::new(analog(a, pa), analog(b, pb)))
+                .collect::<Result<_, _>>()?
         } else {
             Vec::new()
         };
@@ -261,13 +240,13 @@ impl<'a> Setup<'a> {
             None
         };
         let fault_offset = match (&currents, align) {
-            (Some((ca, cb)), Align::Fault) => Some(
-                compare::fault_offset((a, ca.channels), (b, cb.channels), frequency, side).map_err(|e| anyhow!(e))?,
-            ),
+            (Some((ca, cb)), Align::Fault) => {
+                Some(compare::fault_offset((a, ca.channels), (b, cb.channels), frequency, side).map_err(align_error)?)
+            }
             _ => None,
         };
         let shift = args.shift / 1e3;
-        let d = compare::offset(a, b, align, fault_offset, shift).map_err(|e| anyhow!(e))?;
+        let d = compare::offset(a, b, align, fault_offset, shift).map_err(align_error)?;
         Ok(Self {
             a,
             b,
@@ -323,38 +302,44 @@ impl<'a> Setup<'a> {
         ]
     }
 
-    /// The differential pairs: phases A, B, C of the current groups, B in A's
-    /// unit and inverted with `invert`; the factor from A's unit to amperes.
-    fn differential_pairs(&self, invert: bool) -> Option<(Vec<Pair<'a>>, f64)> {
-        let (ca, cb) = self.currents.as_ref()?;
-        let sign = if invert { -1.0 } else { 1.0 };
-        let pairs = (0..3)
-            .map(|p| Pair {
-                a: ca.channels[p],
-                b: cb.channels[p],
-                scale: cb.factor * sign / ca.factor,
-            })
-            .collect();
-        Some((pairs, ca.factor))
+    fn aligned(&self) -> Aligned<'a> {
+        Aligned {
+            a: self.a,
+            b: self.b,
+            offset: self.d,
+        }
+    }
+}
+
+/// `e` with the option to change.
+fn align_error(e: AlignError) -> anyhow::Error {
+    match e {
+        AlignError::NoOverlap(_) => anyhow!("{e}; use --align trigger or --align fault, or --shift"),
+        AlignError::NoFault(_) => anyhow!("{e}; use --align time or --align trigger"),
+    }
+}
+
+/// `e` with the option to change.
+fn pair_error(e: PairError) -> anyhow::Error {
+    match e {
+        PairError::NoCommon => anyhow!("{e}; pair them with --pair A_ID=B_ID,..."),
+        e => e.into(),
     }
 }
 
 /// Whether `ch` is a current (by its unit), for `--invert-b`.
 fn is_current(ch: &AnalogChannel) -> bool {
-    unit_factor(ch.info.unit.trim()).is_some_and(|(q, _)| q == Quantity::Current)
+    Quantity::Current.factor(&ch.info.unit).is_some()
 }
 
 /// The plot of B − A for pair `p` (`--difference`): B, times `scale`, at
 /// each of A's sample times in `t0..t1` (interpolated), minus A, on its own
 /// y range; the label gives the largest |B − A| and its share of A's peak.
 fn difference_plot(s: &Setup, p: &Pair, scale: f64, (t0, t1): (f64, f64), cols: usize, rows: usize) -> String {
-    let (a, b, d, side) = (s.a, s.b, s.d, s.side);
+    let (a, side) = (s.a, s.side);
     let range = a.index_range(t0, t1);
-    let diff = |i: usize| {
-        let va = p.a.value_on(i, side)?;
-        let vb = compare::value_at(p.b, b.time(), a.time()[i] - d, side)?;
-        Some(vb * scale - va)
-    };
+    let ab = s.aligned();
+    let diff = |i: usize| ab.difference(p, scale, i, side);
     let largest = range.clone().filter_map(diff).map(f64::abs).reduce(f64::max);
     let peak = range
         .clone()
@@ -410,26 +395,18 @@ impl CompareArgs {
 
     /// Phasors at one moment (`--at`).
     fn moment(&self, s: &Setup) -> anyhow::Result<()> {
-        let (a, b, d, side, frequency) = (s.a, s.b, s.d, s.side, s.frequency);
+        let (a, b, side, frequency) = (s.a, s.b, s.side, s.frequency);
         // Windows ending at the same instant.
         let wa = window_at(a, self.at, self.cycles, frequency)?;
-        let t_end = a.time()[wa.end];
-        let wb = window_b(b, t_end - d, self.cycles, frequency);
+        let ab = s.aligned();
+        let wb = ab.window_b(&wa, self.cycles);
         let at_a = |ch: &AnalogChannel| phasor::phasor(ch, a.time(), &wa, side).ok();
-        let at_b = |ch: &AnalogChannel| {
-            wb.as_ref()
-                .and_then(|w| phasor::phasor(ch, b.time(), w, side).ok())
-                .map(|p| compare::rotate(p, d, frequency))
-        };
+        let at_b = |ch: &AnalogChannel| ab.phasor_b(ch, wb.as_ref(), side);
         let rows: Vec<Row> = s
             .pairs
             .iter()
-            .map(|p| Row {
-                a: p.a,
-                b: p.b,
-                pa: at_a(p.a),
-                pb: at_b(p.b).map(|x| x.scale(p.scale)),
-            })
+            .zip(ab.phasors(&s.pairs, &wa, wb.as_ref(), side))
+            .map(|(p, (pa, pb))| Row { a: p.a, b: p.b, pa, pb })
             .collect();
 
         // The angle reference: a channel of A, else the first pair's A.
@@ -477,21 +454,14 @@ impl CompareArgs {
                 let floor = 1e-6 * largest(&r.a.info.unit);
                 let pa = r.pa.map(|p| Polar::new(p, angle0));
                 let pb = r.pb.map(|p| Polar::new(p, angle0));
-                let a_angle = r.pa.is_some_and(|p| p.abs() > floor);
-                let b_angle = r.pb.is_some_and(|p| p.abs() > floor);
+                let deviation = Deviation::new(r.pa, r.pb, floor);
                 Values {
                     a: pa,
                     b: pb,
-                    ratio: match (r.pa, r.pb) {
-                        (Some(x), Some(y)) if x.abs() > floor => Some(y.abs() / x.abs()),
-                        _ => None,
-                    },
-                    difference: match (r.pa, r.pb) {
-                        (Some(x), Some(y)) if a_angle && b_angle => Some(Polar::new(y, x.arg()).angle),
-                        _ => None,
-                    },
-                    a_angle,
-                    b_angle,
+                    ratio: deviation.map(|x| x.ratio),
+                    difference: deviation.and_then(|x| x.angle),
+                    a_angle: r.pa.is_some_and(|p| p.abs() > floor),
+                    b_angle: r.pb.is_some_and(|p| p.abs() > floor),
                 }
             })
             .collect();
@@ -685,17 +655,26 @@ impl CompareArgs {
     fn over_time(&self, s: &Setup) -> anyhow::Result<()> {
         let (a, frequency) = (s.a, s.frequency);
         let (window, range, step) = step_grid(a, self.from, self.to, self.step, self.cycles, frequency)?;
-        let differential = if self.differential {
-            s.differential_pairs(self.invert_b)
-        } else {
-            None
-        };
+        // The pairs of the differential and the factor from A's unit to A.
+        let differential = s
+            .currents
+            .as_ref()
+            .filter(|_| self.differential)
+            .map(|(ca, cb)| (compare::differential_pairs(ca, cb, self.invert_b), ca.factor));
         let mut all = s.pairs.clone();
         if let Some((d, _)) = &differential {
             all.extend(d.iter().copied());
         }
-        let ab = Aligned { a, b: s.b, offset: s.d };
-        let steps = compare::trend(ab, &all, range, window.samples, step, self.cycles, frequency, s.side);
+        let steps = compare::trend(
+            s.aligned(),
+            &all,
+            range,
+            window.samples,
+            step,
+            self.cycles,
+            frequency,
+            s.side,
+        );
         if steps.is_empty() {
             bail!("no window fits in the time range; choose another --from / --to");
         }
@@ -712,15 +691,13 @@ impl CompareArgs {
                     .fold(0.0, f64::max)
             })
             .collect();
-        struct Cell {
-            ratio: Option<f64>,
-            difference: Option<f64>,
-        }
         struct Phase {
             /// RMS in A.
             diff: Option<f64>,
             percent: Option<f64>,
         }
+        /// Time, pairs, phases of the differential.
+        type StepRow = (f64, Vec<Option<Deviation>>, Option<Vec<Phase>>);
         let amps = differential.as_ref().map_or(1.0, |(_, f)| *f);
         // Per step the differential of each phase, `None` without values.
         let diffs: Vec<Option<[Option<Differential>; 3]>> = steps
@@ -742,24 +719,12 @@ impl CompareArgs {
                 .map(|x| x.restraint)
                 .fold(0.0, f64::max);
         let rms = |x: f64| x / 2f64.sqrt();
-        let rows: Vec<(f64, Vec<Cell>, Option<Vec<Phase>>)> = steps
+        let rows: Vec<StepRow> = steps
             .iter()
             .zip(&diffs)
             .map(|(st, df)| {
                 let cells = (0..n)
-                    .map(|i| {
-                        let floor = floors[i];
-                        match st.phasors[i] {
-                            (Some(x), Some(y)) if x.abs() > floor => Cell {
-                                ratio: Some(y.abs() / x.abs()),
-                                difference: (y.abs() > floor).then(|| Polar::new(y, x.arg()).angle),
-                            },
-                            _ => Cell {
-                                ratio: None,
-                                difference: None,
-                            },
-                        }
-                    })
+                    .map(|i| Deviation::new(st.phasors[i].0, st.phasors[i].1, floors[i]))
                     .collect();
                 let phases = df.map(|ps| {
                     ps.iter()
@@ -805,8 +770,8 @@ impl CompareArgs {
                                 .map(|(p, c)| JsonTrendPair {
                                     a: p.a.info.id.clone(),
                                     b: p.b.info.id.clone(),
-                                    ratio: c.ratio.map(round12),
-                                    angle_difference: c.difference.map(round12),
+                                    ratio: c.map(|c| round12(c.ratio)),
+                                    angle_difference: c.and_then(|c| c.angle).map(round12),
                                 })
                                 .collect(),
                             differential: phases.as_ref().map(|ps| {
@@ -840,7 +805,7 @@ impl CompareArgs {
                 for (t, cells, phases) in &rows {
                     let mut row = vec![round12(t * 1e3).to_string()];
                     for c in cells {
-                        row.extend([v(c.ratio), v(c.difference)]);
+                        row.extend([v(c.map(|c| c.ratio)), v(c.and_then(|c| c.angle))]);
                     }
                     for x in phases.iter().flatten() {
                         row.extend([v(x.diff), v(x.percent)]);
@@ -867,8 +832,8 @@ impl CompareArgs {
                     .map(|(t, cells, phases)| {
                         let mut r = vec![time(*t, span)];
                         for c in cells {
-                            r.push(c.ratio.map_or_else(dash, |x| format!("{x:.3}")));
-                            r.push(c.difference.map_or_else(dash, degrees));
+                            r.push(c.map_or_else(dash, |c| format!("{:.3}", c.ratio)));
+                            r.push(c.and_then(|c| c.angle).map_or_else(dash, degrees));
                         }
                         for x in phases.iter().flatten() {
                             r.push(x.diff.map_or_else(dash, si));
@@ -920,9 +885,9 @@ impl CompareArgs {
                 }
                 let names: Vec<&str> = headers.iter().map(String::as_str).collect();
                 let mut out = format!("{}\n{}", key_values(&head), table(&names, &table_rows));
-                let missing = rows.iter().any(|(_, c, p)| {
-                    c.iter().any(|c| c.ratio.is_none()) || p.iter().flatten().any(|x| x.diff.is_none())
-                });
+                let missing = rows
+                    .iter()
+                    .any(|(_, c, p)| c.iter().any(Option::is_none) || p.iter().flatten().any(|x| x.diff.is_none()));
                 if missing {
                     out += "\n-: B has no samples there, a value is missing, or A is 0.\n";
                 }

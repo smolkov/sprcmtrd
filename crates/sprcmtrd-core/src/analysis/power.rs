@@ -6,6 +6,7 @@
 //! reactive power is inductive (current lagging the voltage).
 
 use super::Complex;
+use super::impedance::Loops;
 
 /// Complex power S = P + jQ in VA of one phase from the peak phasors of its
 /// voltage (V) and current (A): S = V·I* with RMS values, so half the
@@ -29,6 +30,42 @@ pub fn three_phase(v: [Complex; 3], i: [Complex; 3]) -> ThreePhase {
     let phases = [0, 1, 2].map(|k| power(v[k], i[k]));
     let total = clean(phases[0] + phases[1] + phases[2]);
     ThreePhase { phases, total }
+}
+
+/// The voltages and currents (peak phasors in V and A) of a three-phase
+/// circuit and their power.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measured {
+    /// Voltages of phases A, B, C.
+    pub v: [Complex; 3],
+    /// Currents of phases A, B, C.
+    pub i: [Complex; 3],
+    /// Their power.
+    pub power: ThreePhase,
+}
+
+impl Measured {
+    /// From the six phasors of `loops`' channels; `None` if one is missing.
+    pub fn new(loops: &Loops, phasors: &[Option<Complex>]) -> Option<Self> {
+        let (v, i) = loops.scaled(phasors)?;
+        Some(Self {
+            v,
+            i,
+            power: three_phase(v, i),
+        })
+    }
+}
+
+/// Direction of the active power: `forward` in the direction the currents
+/// are measured, `reverse` against it, `none` without active power.
+pub fn flow(total: Complex) -> &'static str {
+    if total.re > 0.0 {
+        "forward"
+    } else if total.re < 0.0 {
+        "reverse"
+    } else {
+        "none"
+    }
 }
 
 /// Power factor P / |S|, negative for reverse active power; `None` without
@@ -105,5 +142,11 @@ mod tests {
         let s = three_phase(v, [Complex::default(); 3]).total;
         assert_eq!(s, Complex::default());
         assert_eq!(power_factor(s), None);
+    }
+
+    #[test]
+    fn flow_follows_the_active_power() {
+        let s = |re| Complex { re, im: 5.0 };
+        assert_eq!([1.0, -1.0, 0.0].map(|p| flow(s(p))), ["forward", "reverse", "none"]);
     }
 }

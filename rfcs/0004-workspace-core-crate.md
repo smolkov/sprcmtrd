@@ -165,7 +165,7 @@ Steps 2 to 4 are separate pull requests; the work can stop after any of them.
    - Result: channels, windows and V/I groups found in core, typed errors
    - Tests: unit tests for each error; CLI messages unchanged
 3. **Calculations of the commands**
-   - Status: todo
+   - Status: done
    - Files: core `analysis`, `comtrade`; `command/`
    - Result: commands only parse options and format results
    - Tests: unit tests for the moved functions

@@ -93,7 +93,7 @@ fn voltages<'a>(c: &'a Comtrade, tokens: &[String], circuit: &str) -> anyhow::Re
     } else {
         Some(group(c, tokens, "--voltage")?)
     };
-    Ok(g.map(|g| Phases::new(c, &g, Quantity::Voltage)).transpose()?)
+    Ok(g.map(|g| select::phases(c, &g, Quantity::Voltage)).transpose()?)
 }
 
 /// The binary channels a role is looked for in, see [`select::role_channels`].

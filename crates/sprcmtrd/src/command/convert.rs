@@ -2,14 +2,14 @@
 //! file layout (`.cfg` + `.dat` or combined `.cff`).
 
 use super::usage;
-use crate::comtrade::Error;
 use crate::term::outln;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use anyhow::{Context as _, bail};
+use anyhow::anyhow;
 
 use crate::args::{ConvertArgs, FormatArg, RevisionArg};
-use crate::comtrade::{Comtrade, DataFormat, Revision, write};
+use crate::comtrade::save::{self, SaveError, Saved};
+use crate::comtrade::{Comtrade, DataFormat, Revision};
 use crate::context::Context;
 use crate::format::bytes;
 
@@ -65,48 +65,13 @@ impl ConvertArgs {
             saved.revision,
             saved.format
         )?;
-        saved.print()?;
+        print(&saved)?;
         Ok(())
     }
 }
 
-/// A recording written by [`save`].
-pub struct Saved {
-    /// Revision of the written recording.
-    pub revision: Revision,
-    /// Data format of the written recording.
-    pub format: DataFormat,
-    /// Files written with their sizes in bytes.
-    pub files: Vec<(PathBuf, usize)>,
-    /// Changes made to fit the target, see [`write::Encoded::notes`].
-    pub notes: Vec<String>,
-    /// The recording as read back from disk.
-    pub back: Comtrade,
-}
-
-impl Saved {
-    /// Prints the files, notes and read-back result as indented lines.
-    pub fn print(&self) -> std::io::Result<()> {
-        for (path, size) in &self.files {
-            outln!("  wrote {}  {}", path.display(), bytes(*size as u64))?;
-        }
-        for note in &self.notes {
-            outln!("  note: {note}")?;
-        }
-        outln!(
-            "  read back: {} samples, {} analog, {} binary channels",
-            self.back.len(),
-            self.back.analog_channels().len(),
-            self.back.binary_channels().len()
-        )
-    }
-}
-
-/// Writes `rec` to `output` (`NAME.cfg` with its siblings, or `NAME.cff`) in
-/// `format` and `rev`, which default to the recording's (2013 when the format
-/// or `.cff` needs it), and reads it back. `source` is the recording `rec`
-/// was made from; its files are never overwritten, other existing files only
-/// with `force`.
+/// Writes a recording, see [`save::save`], with errors that name the option
+/// to change.
 pub fn save(
     source: &Comtrade,
     rec: &Comtrade,
@@ -115,102 +80,28 @@ pub fn save(
     rev: Option<Revision>,
     force: bool,
 ) -> anyhow::Result<Saved> {
-    let ext = output
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let combined = match ext.to_ascii_lowercase().as_str() {
-        "cff" => true,
-        "cfg" => false,
-        _ => bail!("output must end in .cfg or .cff: {}", output.display()),
-    };
-
-    let format = format.unwrap_or(rec.config.data_format);
-    let needs_2013 = combined || matches!(format, DataFormat::Binary32 | DataFormat::Float32);
-    let revision = match rev {
-        Some(r) => r,
-        None if needs_2013 => Revision::Rev2013,
-        None => rec.config.revision,
-    };
-    if combined && revision != Revision::Rev2013 {
-        return Err(usage(format!(
-            "the combined .cff format needs revision 2013, not {revision}"
-        )));
-    }
-    // The options asked for a target that can't hold the data format.
-    match write::check_target(revision, format) {
-        Err(Error::Unsupported(message)) => return Err(usage(message)),
-        r => r?,
-    }
-
-    let encoded = write::encode(rec, revision, format)?;
-    let files: Vec<(PathBuf, Vec<u8>)> = if combined {
-        let cff = encoded.cff(rec.info.as_deref(), rec.header.as_deref());
-        vec![(output.to_path_buf(), cff)]
-    } else {
-        // Sibling files take the case of the given extension (NAME.CFG -> NAME.DAT).
-        let sibling = |e: &str| {
-            let e = if ext.chars().all(|c| c.is_ascii_uppercase()) {
-                e.to_ascii_uppercase()
-            } else {
-                e.to_owned()
-            };
-            output.with_extension(e)
-        };
-        let mut files = vec![
-            (output.to_path_buf(), encoded.cfg.clone().into_bytes()),
-            (sibling("dat"), encoded.dat.clone()),
-        ];
-        for (e, text) in [("hdr", &rec.header), ("inf", &rec.info)] {
-            if let Some(text) = text {
-                files.push((sibling(e), text.clone().into_bytes()));
-            }
-        }
-        files
-    };
-
-    check_outputs(source, &files, force)?;
-    for (path, data) in &files {
-        std::fs::write(path, data).with_context(|| format!("writing {}", path.display()))?;
-    }
-
-    // Read the result back, so a recording that this program (or another
-    // reader following the standard) can't open is never reported as done.
-    let back = Comtrade::open(output).context("reading back the written recording")?;
-    if back.len() != rec.len()
-        || back.analog_channels().len() != rec.analog_channels().len()
-        || back.binary_channels().len() != rec.binary_channels().len()
-    {
-        bail!(
-            "the written recording reads back with {} samples instead of {}",
-            back.len(),
-            rec.len()
-        );
-    }
-    Ok(Saved {
-        revision,
-        format,
-        files: files.iter().map(|(p, d)| (p.clone(), d.len())).collect(),
-        notes: encoded.notes,
-        back,
+    save::save(source, rec, output, format, rev, force).map_err(|e| match e {
+        // The options asked for a target that can't hold the recording.
+        SaveError::CffRevision(_) | SaveError::Target(_) => usage(e.to_string()),
+        SaveError::Exists(_) => anyhow!("{e} (use --force to overwrite)"),
+        // As itself, for the exit code.
+        SaveError::Encode(e) => e.into(),
+        e => e.into(),
     })
 }
 
-/// Refuses to write over the source recording, and over other existing
-/// files unless `force`.
-fn check_outputs(src: &Comtrade, files: &[(PathBuf, Vec<u8>)], force: bool) -> anyhow::Result<()> {
-    let mut existing = Vec::new();
-    for (path, _) in files.iter().filter(|(p, _)| p.exists()) {
-        if src.path.as_ref().is_some_and(|p| p.contains(path)) {
-            bail!(
-                "{} is part of the source recording; choose another output name",
-                path.display()
-            );
-        }
-        existing.push(path.display().to_string());
+/// Prints the files, notes and read-back result of `saved` as indented lines.
+pub fn print(saved: &Saved) -> std::io::Result<()> {
+    for (path, size) in &saved.files {
+        outln!("  wrote {}  {}", path.display(), bytes(*size as u64))?;
     }
-    if !existing.is_empty() && !force {
-        bail!("{} already exists (use --force to overwrite)", existing.join(", "));
+    for note in &saved.notes {
+        outln!("  note: {note}")?;
     }
-    Ok(())
+    outln!(
+        "  read back: {} samples, {} analog, {} binary channels",
+        saved.back.len(),
+        saved.back.analog_channels().len(),
+        saved.back.binary_channels().len()
+    )
 }

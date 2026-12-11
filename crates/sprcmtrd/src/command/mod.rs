@@ -156,7 +156,7 @@ pub fn currents<'a>(c: &'a Comtrade, tokens: &[String], option: &str) -> anyhow:
     } else {
         group(c, tokens, option)?
     };
-    Ok(Phases::new(c, &g, Quantity::Current)?)
+    Ok(select::phases(c, &g, Quantity::Current)?)
 }
 
 /// Three analog channels from `option`, in phase order A, B, C.

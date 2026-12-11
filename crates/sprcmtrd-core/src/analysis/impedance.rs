@@ -116,6 +116,13 @@ pub enum Quantity {
     Current,
 }
 
+impl Quantity {
+    /// Factor from `unit` to V or A, `None` if it doesn't measure this.
+    pub fn factor(self, unit: &str) -> Option<f64> {
+        unit_factor(unit).filter(|&(q, _)| q == self).map(|(_, f)| f)
+    }
+}
+
 /// A voltage and a current three-phase group to measure the loops with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pair {
@@ -143,6 +150,44 @@ pub fn find_voltage(channels: &[&AnalogInfo], circuit: &str) -> Option<Group> {
     find_group(channels, Quantity::Voltage, Some(circuit))
 }
 
+/// Three channels of a group with the factor from their unit to V or A.
+#[derive(Debug, Clone)]
+pub struct Phases<'a> {
+    /// Phases A, B, C.
+    pub channels: [&'a AnalogChannel; 3],
+    /// Unit of the channels.
+    pub unit: String,
+    /// Factor from the unit to V or A.
+    pub factor: f64,
+}
+
+impl<'a> Phases<'a> {
+    /// The channels of group `g` of `c`, `None` when its unit doesn't measure
+    /// `quantity`.
+    pub fn new(c: &'a Comtrade, g: &Group, quantity: Quantity) -> Option<Self> {
+        let [pa, pb, pc] = g.phases.map(|i| c.analog(i));
+        Some(Self {
+            channels: [pa?, pb?, pc?],
+            unit: g.unit.clone(),
+            factor: Quantity::factor(quantity, &g.unit)?,
+        })
+    }
+
+    /// Channel ids.
+    pub fn ids(&self) -> [String; 3] {
+        self.channels.map(|ch| ch.info.id.clone())
+    }
+
+    /// RMS of the fundamental in V or A over `window`.
+    pub fn rms(&self, time: &[f64], window: &Window, side: Side) -> [Option<f64>; 3] {
+        self.channels.map(|ch| {
+            phasor::phasor(ch, time, window, side)
+                .ok()
+                .map(|p| phasor::rms(p) * self.factor)
+        })
+    }
+}
+
 /// The six channels of a [`Pair`] (voltages A, B, C, then currents A, B, C)
 /// and the factors from their units to V and A.
 #[derive(Debug, Clone, Copy)]
@@ -159,14 +204,13 @@ impl<'a> Loops<'a> {
     /// The channels of `pair` in `c`, `None` when the voltage group's unit is
     /// not a voltage or the current group's not a current.
     pub fn new(c: &'a Comtrade, pair: &Pair) -> Option<Self> {
-        let factor = |g: &Group, q: Quantity| unit_factor(&g.unit).filter(|&(k, _)| k == q).map(|(_, f)| f);
         let ch = |i: usize| c.analog(i);
         let [va, vb, vc] = pair.voltage.phases.map(ch);
         let [ia, ib, ic] = pair.current.phases.map(ch);
         Some(Self {
             channels: [va?, vb?, vc?, ia?, ib?, ic?],
-            voltage_factor: factor(&pair.voltage, Quantity::Voltage)?,
-            current_factor: factor(&pair.current, Quantity::Current)?,
+            voltage_factor: Quantity::Voltage.factor(&pair.voltage.unit)?,
+            current_factor: Quantity::Current.factor(&pair.current.unit)?,
         })
     }
 
@@ -174,6 +218,34 @@ impl<'a> Loops<'a> {
     pub fn ids(&self) -> ([String; 3], [String; 3]) {
         let id = |k: usize| self.channels[k].info.id.clone();
         ([0, 1, 2].map(id), [3, 4, 5].map(id))
+    }
+
+    /// The phasors of the six channels (in their order) over `window`, in the
+    /// channels' units; `None` where a value is missing.
+    pub fn phasors(&self, time: &[f64], window: &Window, side: Side) -> Vec<Option<Complex>> {
+        self.channels
+            .iter()
+            .map(|ch| phasor::phasor(ch, time, window, side).ok())
+            .collect()
+    }
+
+    /// The values of the loops `wanted` from the six `phasors`, with the
+    /// residual compensation `k0`; `None` where a phasor or the loop current
+    /// is missing.
+    pub fn impedances(&self, wanted: &[Loop], phasors: &[Option<Complex>], k0: Complex) -> Vec<Option<LoopValue>> {
+        let scaled = self.scaled(phasors);
+        wanted
+            .iter()
+            .map(|&l| {
+                let (v, i) = scaled?;
+                let (voltage, current) = loop_quantities(l, v, i, k0);
+                Some(LoopValue {
+                    voltage,
+                    current,
+                    z: clean(impedance(voltage, current)?),
+                })
+            })
+            .collect()
     }
 
     /// The phasors of the six channels (in their order) in V and A; `None`
@@ -192,6 +264,17 @@ impl<'a> Loops<'a> {
         ];
         Some((v, i))
     }
+}
+
+/// Voltage, current and impedance of one loop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoopValue {
+    /// Loop voltage in V (peak phasor).
+    pub voltage: Complex,
+    /// Loop current in A (peak phasor).
+    pub current: Complex,
+    /// Apparent impedance in Ω.
+    pub z: Complex,
 }
 
 /// Impedance (Ω) and loop current (A) of one loop at one point.
@@ -224,11 +307,7 @@ pub fn trajectory(
                 samples,
                 frequency,
             };
-            let phasors: Vec<Option<Complex>> = loops
-                .channels
-                .iter()
-                .map(|ch| phasor::phasor(ch, time, &window, side).ok())
-                .collect();
+            let phasors = loops.phasors(time, &window, side);
             let scaled = (end + 1 >= samples && end < time.len())
                 .then(|| loops.scaled(&phasors))
                 .flatten();

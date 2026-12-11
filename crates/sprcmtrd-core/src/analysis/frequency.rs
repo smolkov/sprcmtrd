@@ -16,7 +16,7 @@ use super::Complex;
 use super::impedance::{Quantity, unit_factor};
 use super::phasor::{self, Window};
 use super::sequence;
-use crate::comtrade::{AnalogChannel, AnalogInfo, Side};
+use crate::comtrade::{AnalogChannel, AnalogInfo, Comtrade, Side, round12};
 
 /// A signal below this part of the channel's largest value has no
 /// frequency: no zero crossings are counted and its phasor is not used.
@@ -132,6 +132,17 @@ pub struct Track {
     pub reference: usize,
     crossings: Vec<Crossing>,
     nominal: f64,
+}
+
+/// The frequency of `c` at the sample nearest `t` (s) and the id of the
+/// channel it is measured on ([`Track`]); `None` without such a channel or a
+/// period there.
+pub fn measured_at(c: &Comtrade, t: f64, nominal: f64) -> Option<(f64, String)> {
+    let all: Vec<&AnalogChannel> = c.analog_channels().collect();
+    let track = Track::new(&all, c.time(), nominal)?;
+    let end = c.index_at(t)?;
+    let f = track.frequency_at(c.time()[end])?;
+    Some((round12(f), all[track.reference].info.id.clone()))
 }
 
 impl Track {

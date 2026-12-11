@@ -902,6 +902,8 @@ crates/sprcmtrd-core/  the library: no user interface
       export.rs        samples as CSV / JSON (export)
       check.rs         validation of recordings (check)
       discover.rs      find sibling files / recordings in a directory
+      search.rs        recordings in directories by name and content (list, file picker)
+      save.rs          writes a recording to disk and reads it back (convert, cut)
     analysis/          signal analysis of loaded recordings (uses comtrade)
       mod.rs           overview, re-exports
       complex.rs       complex numbers for phasors

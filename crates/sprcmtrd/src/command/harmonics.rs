@@ -5,7 +5,7 @@ use anyhow::bail;
 use serde::Serialize;
 
 use super::window_at;
-use crate::analysis::frequency::Track;
+use crate::analysis::frequency;
 use crate::analysis::harmonics::{self, Spectrum};
 use crate::args::HarmonicsArgs;
 use crate::comtrade::{AnalogChannel, Comtrade, round12};
@@ -85,7 +85,7 @@ impl HarmonicsArgs {
         let measured = if self.frequency.is_some() {
             None
         } else {
-            measure(&c, self.at, nominal)
+            frequency::measured_at(&c, self.at / 1e3, nominal)
         };
         let frequency = measured.as_ref().map_or(nominal, |m| m.0);
         let window = window_at(&c, self.at, self.cycles, frequency)?;
@@ -178,18 +178,6 @@ impl HarmonicsArgs {
         outln!()?;
         Ok(())
     }
-}
-
-/// The frequency at the sample nearest `at_ms` and the id of the channel it
-/// is measured on: the last period of the strongest voltage (else current)
-/// with zero crossings, as the TUI fits its windows ([`Track`]). `None`
-/// without such a channel or a period there.
-fn measure(c: &Comtrade, at_ms: f64, nominal: f64) -> Option<(f64, String)> {
-    let all: Vec<&AnalogChannel> = c.analog_channels().collect();
-    let track = Track::new(&all, c.time(), nominal)?;
-    let end = c.index_at(at_ms / 1e3)?;
-    let f = track.frequency_at(c.time()[end])?;
-    Some((round12(f), all[track.reference].info.id.clone()))
 }
 
 /// Rows: fundamental (RMS), DC, each order, THD; a column per channel (and

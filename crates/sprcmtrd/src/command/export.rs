@@ -5,11 +5,12 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-use anyhow::{Context as _, bail};
+use anyhow::Context as _;
 
 use crate::args::{ExportArgs, ExportFormat};
 use crate::comtrade::Comtrade;
 use crate::comtrade::export::{Export, Format};
+use crate::comtrade::save::SaveError;
 use crate::context::Context;
 use crate::format::bytes;
 
@@ -90,10 +91,7 @@ impl ExportArgs {
 /// Refuses to replace a file of the source recording with the export.
 fn refuse_source(c: &Comtrade, output: &Path) -> anyhow::Result<()> {
     if c.path.as_ref().is_some_and(|p| p.contains(output)) {
-        bail!(
-            "{} is part of the source recording; choose another output name",
-            output.display()
-        );
+        return Err(SaveError::Source(output.to_path_buf()).into());
     }
     Ok(())
 }

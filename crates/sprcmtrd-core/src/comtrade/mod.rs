@@ -8,6 +8,8 @@ pub mod check;
 pub mod dat;
 pub mod discover;
 pub mod export;
+pub mod save;
+pub mod search;
 pub mod time;
 pub mod write;
 

@@ -17,8 +17,9 @@
 
 use super::Complex;
 use super::fault::{Fault, FaultType};
-use super::impedance::{Loop, loop_quantities};
+use super::impedance::{Loop, Loops, loop_quantities};
 use super::phasor::Window;
+use crate::comtrade::Side;
 
 /// Residual compensation factor k0 = (Z0 − Z1) / (3·Z1).
 pub fn k0(z1: Complex, z0: Complex) -> Complex {
@@ -73,6 +74,55 @@ pub fn loop_values(l: Loop, v: [Complex; 3], i: [Complex; 3], pre: [Complex; 3],
         Loop::CA => d[2] - d[0],
     };
     LoopValues { v: lv, i: li, delta }
+}
+
+/// The values of loop `l` measured over `window`, with the pre-fault currents
+/// of `f` (primary values); `None` with a missing value.
+pub fn measure(loops: &Loops, time: &[f64], l: Loop, window: &Window, f: &Fault, k0: Complex) -> Option<LoopValues> {
+    let phasors = |w: &Window| loops.scaled(&loops.phasors(time, w, Side::Primary));
+    let (v, i) = phasors(window)?;
+    let (_, pre) = phasors(&f.pre_window)?;
+    Some(loop_values(l, v, i, pre, k0))
+}
+
+/// One method's result.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Estimate {
+    /// Name of the method.
+    pub method: &'static str,
+    /// Distance in km.
+    pub km: Option<f64>,
+}
+
+impl Estimate {
+    /// The distance in % of a line of `length` km.
+    pub fn percent(&self, length: f64) -> Option<f64> {
+        self.km.map(|d| d / length * 100.0)
+    }
+
+    /// A remark when the fault isn't on a line of `length` km.
+    pub fn note(&self, length: f64) -> Option<&'static str> {
+        match self.km {
+            None => Some("no result (no loop or superimposed current)"),
+            Some(d) if d < 0.0 => Some("behind the relay"),
+            Some(d) if d > length => Some("beyond the line end (or wrong line data)"),
+            Some(_) => None,
+        }
+    }
+}
+
+/// The distance with each method, for the line impedance `z1` per km.
+pub fn estimates(m: Option<&LoopValues>, z1: Complex) -> [Estimate; 2] {
+    [
+        Estimate {
+            method: "reactance",
+            km: m.and_then(|m| reactance(m, z1)),
+        },
+        Estimate {
+            method: "Takagi",
+            km: m.and_then(|m| takagi(m, z1)),
+        },
+    ]
 }
 
 /// Distance in km with the reactance method; `None` without loop current.
@@ -281,5 +331,21 @@ mod tests {
         assert!(is_ground(Loop::CN) && !is_ground(Loop::BC));
         let k = k0(c(1.0, 1.0), c(4.0, 4.0));
         assert!(close(k.re, 1.0, 1e-12) && close(k.im, 0.0, 1e-12));
+    }
+
+    #[test]
+    fn estimates_note_faults_off_the_line() {
+        let note = |km| {
+            Estimate {
+                method: "reactance",
+                km,
+            }
+            .note(50.0)
+        };
+        assert_eq!(note(Some(20.0)), None);
+        assert_eq!(note(Some(-1.0)), Some("behind the relay"));
+        assert!(note(Some(51.0)).unwrap().starts_with("beyond"));
+        assert!(note(None).unwrap().starts_with("no result"));
+        assert!(estimates(None, Complex::default()).iter().all(|e| e.km.is_none()));
     }
 }

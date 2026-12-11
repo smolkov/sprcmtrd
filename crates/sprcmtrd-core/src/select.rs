@@ -7,10 +7,11 @@
 use std::ops::{Deref, Range};
 
 use crate::analysis::fault::Role;
-use crate::analysis::impedance::{self, Loops, Pair, Quantity, unit_factor};
-use crate::analysis::phasor::{self, Window, WindowError};
+pub use crate::analysis::impedance::Phases;
+use crate::analysis::impedance::{self, Loops, Pair, Quantity};
+use crate::analysis::phasor::{Window, WindowError};
 use crate::analysis::sequence::Group;
-use crate::comtrade::{AnalogChannel, AnalogInfo, BinaryChannel, Comtrade, Side};
+use crate::comtrade::{AnalogInfo, BinaryChannel, Comtrade};
 use crate::format::time;
 
 /// Result alias used by this module.
@@ -231,52 +232,12 @@ pub fn find_voltage(c: &Comtrade, circuit: &str) -> Option<Group> {
     impedance::find_voltage(&infos(c), circuit)
 }
 
-/// Factor from the unit of `g` to V or A, an error if it doesn't measure
-/// `quantity`.
-pub fn factor(g: &Group, quantity: Quantity) -> Result<f64> {
-    match unit_factor(&g.unit) {
-        Some((q, f)) if q == quantity => Ok(f),
-        _ => Err(Error::Unit {
-            unit: g.unit.clone(),
-            quantity,
-        }),
-    }
-}
-
-/// Three channels of a group with the factor from their unit to V or A.
-#[derive(Debug, Clone)]
-pub struct Phases<'a> {
-    /// Phases A, B, C.
-    pub channels: [&'a AnalogChannel; 3],
-    /// Unit of the channels.
-    pub unit: String,
-    /// Factor from the unit to V or A.
-    pub factor: f64,
-}
-
-impl<'a> Phases<'a> {
-    /// The channels of `g`, which must be a group of `c` measuring `quantity`.
-    pub fn new(c: &'a Comtrade, g: &Group, quantity: Quantity) -> Result<Self> {
-        Ok(Self {
-            factor: factor(g, quantity)?,
-            channels: g.phases.map(|i| c.analog(i).expect("group position is valid")),
-            unit: g.unit.clone(),
-        })
-    }
-
-    /// Channel ids.
-    pub fn ids(&self) -> [String; 3] {
-        self.channels.map(|ch| ch.info.id.clone())
-    }
-
-    /// RMS of the fundamental in V or A over `window`.
-    pub fn rms(&self, time: &[f64], window: &Window, side: Side) -> [Option<f64>; 3] {
-        self.channels.map(|ch| {
-            phasor::phasor(ch, time, window, side)
-                .ok()
-                .map(|p| phasor::rms(p) * self.factor)
-        })
-    }
+/// The channels of `g`, which must be a group of `c` measuring `quantity`.
+pub fn phases<'a>(c: &'a Comtrade, g: &Group, quantity: Quantity) -> Result<Phases<'a>> {
+    Phases::new(c, g, quantity).ok_or_else(|| Error::Unit {
+        unit: g.unit.clone(),
+        quantity,
+    })
 }
 
 /// A voltage and a current A/B/C group: the groups and their six channels
@@ -306,9 +267,9 @@ impl<'a> VoltageCurrent<'a> {
 
     /// The groups of `pair`, which must be groups of `c`.
     pub fn new(c: &'a Comtrade, pair: Pair) -> Result<Self> {
-        // The factors first, for the errors that name the unit.
-        factor(&pair.voltage, Quantity::Voltage)?;
-        factor(&pair.current, Quantity::Current)?;
+        // First the groups alone, for the errors that name the unit.
+        phases(c, &pair.voltage, Quantity::Voltage)?;
+        phases(c, &pair.current, Quantity::Current)?;
         let loops = Loops::new(c, &pair).expect("group positions and units are valid");
         Ok(Self { pair, loops })
     }
@@ -409,7 +370,7 @@ mod tests {
         ));
         assert!(e.to_string().ends_with("is not a voltage (V, kV)"), "{e}");
 
-        let current = Phases::new(&c, &find_current(&c).unwrap(), Quantity::Current).unwrap();
+        let current = phases(&c, &find_current(&c).unwrap(), Quantity::Current).unwrap();
         assert_eq!(current.ids(), vc.ids().1);
     }
 

@@ -5,7 +5,15 @@ use std::path::{Path, PathBuf};
 
 /// The dependencies the library may have. None of them draws, parses a
 /// command line or brings an async runtime; keep it that way.
-const DEPENDENCIES: &[&str] = &["jiff", "memmap2", "serde", "serde_json", "thiserror", "tracing"];
+const DEPENDENCIES: &[&str] = &[
+    "jiff",
+    "memmap2",
+    "regex",
+    "serde",
+    "serde_json",
+    "thiserror",
+    "tracing",
+];
 
 /// Modules each module may use (besides itself).
 const ALLOWED: &[(&str, &[&str])] = &[

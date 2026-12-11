@@ -7,13 +7,11 @@ use serde::Serialize;
 
 use super::{describe_window, trend_steps, voltage_current, window_at};
 use crate::analysis::Complex;
-use crate::analysis::phasor;
-use crate::analysis::power::{self, ThreePhase};
+use crate::analysis::power::{self, Measured};
 use crate::args::{PowerArgs, TableFormat};
 use crate::comtrade::{Comtrade, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, si, table, time};
-use crate::select::VoltageCurrent;
 
 /// Phase names of the rows and columns.
 const PHASES: [&str; 3] = ["A", "B", "C"];
@@ -51,7 +49,7 @@ impl JsonPower {
 }
 
 /// Phases A, B, C, then the total.
-fn json_rows(values: Option<&Values>, with_vi: bool) -> (Vec<JsonPower>, JsonPower) {
+fn json_rows(values: Option<&Measured>, with_vi: bool) -> (Vec<JsonPower>, JsonPower) {
     let phases = PHASES
         .iter()
         .enumerate()
@@ -92,23 +90,6 @@ struct Json {
     steps: Vec<JsonStep>,
 }
 
-/// Phase voltages and currents (peak phasors in V and A) and their power.
-struct Values {
-    v: [Complex; 3],
-    i: [Complex; 3],
-    power: ThreePhase,
-}
-
-/// Power from the six phasors of `vc`'s channels; `None` if one is missing.
-fn values(vc: &VoltageCurrent, phasors: &[Option<Complex>]) -> Option<Values> {
-    let (v, i) = vc.scaled(phasors)?;
-    Some(Values {
-        v,
-        i,
-        power: power::three_phase(v, i),
-    })
-}
-
 /// Power factor with `lag` (inductive) or `lead` (capacitive).
 fn pf_text(s: Complex) -> String {
     match power::power_factor(s) {
@@ -116,18 +97,6 @@ fn pf_text(s: Complex) -> String {
         Some(pf) if s.im > 0.0 => format!("{pf:.3} lag"),
         Some(pf) if s.im < 0.0 => format!("{pf:.3} lead"),
         Some(pf) => format!("{pf:.3}"),
-    }
-}
-
-/// Direction of the active power: `forward` in the direction the currents
-/// are measured, `reverse` against it.
-fn flow(total: Complex) -> &'static str {
-    if total.re > 0.0 {
-        "forward"
-    } else if total.re < 0.0 {
-        "reverse"
-    } else {
-        "none"
     }
 }
 
@@ -190,8 +159,11 @@ impl PowerArgs {
                 frequency,
                 side,
             )?;
-            let rows: Vec<(f64, Option<Values>)> =
-                result.steps.iter().map(|s| (s.time, values(&vc, &s.phasors))).collect();
+            let rows: Vec<(f64, Option<Measured>)> = result
+                .steps
+                .iter()
+                .map(|s| (s.time, Measured::new(&vc, &s.phasors)))
+                .collect();
             json.samples = window.samples;
             match self.format {
                 TableFormat::Json => {
@@ -228,12 +200,7 @@ impl PowerArgs {
         }
 
         let window = window_at(&c, self.at, self.cycles, frequency)?;
-        let phasors: Vec<Option<Complex>> = vc
-            .channels
-            .iter()
-            .map(|ch| phasor::phasor(ch, c.time(), &window, side).ok())
-            .collect();
-        let x = values(&vc, &phasors);
+        let x = Measured::new(&vc, &vc.phasors(c.time(), &window, side));
         let (t0, t1) = (c.time()[window.start()], c.time()[window.end]);
         json.samples = window.samples;
         match self.format {
@@ -243,7 +210,7 @@ impl PowerArgs {
                 json.at_s = Some(round12(t1));
                 json.phases = Some(phases);
                 json.total = Some(total);
-                json.flow = x.as_ref().map(|x| flow(x.power.total));
+                json.flow = x.as_ref().map(|x| power::flow(x.power.total));
                 outln!("{}", serde_json::to_string_pretty(&json)?)?;
             }
             TableFormat::Csv => {
@@ -292,7 +259,7 @@ impl PowerArgs {
                 let total = x.power.total;
                 outln!(
                     "\nFlow: {}",
-                    match flow(total) {
+                    match power::flow(total) {
                         "forward" => format!("forward, {} W as the currents are measured", si(total.re)),
                         "reverse" => format!("reverse, {} W against the current direction", si(-total.re)),
                         _ => "no active power".to_owned(),
@@ -305,7 +272,7 @@ impl PowerArgs {
 }
 
 /// CSV of `--trend`: P and Q per phase, then the totals and the power factor.
-fn trend_csv(rows: &[(f64, Option<Values>)]) -> String {
+fn trend_csv(rows: &[(f64, Option<Measured>)]) -> String {
     let mut out = String::from("time_ms");
     for p in PHASES {
         out += &format!(",{p}_p_w,{p}_q_var");
@@ -330,7 +297,7 @@ fn trend_csv(rows: &[(f64, Option<Values>)]) -> String {
 }
 
 /// Text table of `--trend`: the totals, with `phases` P and Q per phase first.
-fn trend_text(rows: &[(f64, Option<Values>)], phases: bool) -> String {
+fn trend_text(rows: &[(f64, Option<Measured>)], phases: bool) -> String {
     let mut headers = vec!["time".to_owned()];
     if phases {
         for p in PHASES {

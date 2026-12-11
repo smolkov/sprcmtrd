@@ -9,13 +9,11 @@ use super::{describe_window, time_window, usage, voltage_current, window_at};
 use crate::analysis::Complex;
 use crate::analysis::fault::{self, Fault};
 use crate::analysis::impedance::Loop;
-use crate::analysis::locate::{self, LoopValues};
-use crate::analysis::phasor::{self, Window};
+use crate::analysis::locate;
 use crate::args::{LineImpedance, LocateArgs};
 use crate::comtrade::{Comtrade, Side, round12};
 use crate::context::Context;
 use crate::format::{key_values, si, table, time};
-use crate::select::VoltageCurrent;
 
 /// A complex value in JSON.
 #[derive(Serialize)]
@@ -89,27 +87,6 @@ struct Json {
     fault: Option<JsonFound>,
 }
 
-/// One method's result: distance in km, with a note when it lies off the line.
-struct Located {
-    method: &'static str,
-    km: Option<f64>,
-}
-
-impl Located {
-    fn percent(&self, length: f64) -> Option<f64> {
-        self.km.map(|d| d / length * 100.0)
-    }
-
-    fn note(&self, length: f64) -> Option<&'static str> {
-        match self.km {
-            None => Some("no result (no loop or superimposed current)"),
-            Some(d) if d < 0.0 => Some("behind the relay"),
-            Some(d) if d > length => Some("beyond the line end (or wrong line data)"),
-            Some(_) => None,
-        }
-    }
-}
-
 fn complex(z: LineImpedance) -> Complex {
     Complex { re: z.r, im: z.x }
 }
@@ -132,20 +109,6 @@ fn choose_loop(option: Option<&str>, f: &Fault) -> anyhow::Result<Loop> {
         Some(s) => Loop::parse(s).with_context(|| format!("unknown loop '{s}' (AN, BN, CN, AB, BC, CA)")),
         None => locate::fault_loop(f.kind).context("no faulted phase found"),
     }
-}
-
-/// Loop values from the six phasors at `window` and the pre-fault currents,
-/// in V and A; `None` with a missing value.
-fn measure(c: &Comtrade, vc: &VoltageCurrent, l: Loop, window: &Window, f: &Fault, k0: Complex) -> Option<LoopValues> {
-    let phasors = |w: &Window| -> Vec<Option<Complex>> {
-        vc.channels
-            .iter()
-            .map(|ch| phasor::phasor(ch, c.time(), w, Side::Primary).ok())
-            .collect()
-    };
-    let (v, i) = vc.scaled(&phasors(window))?;
-    let (_, pre) = vc.scaled(&phasors(&f.pre_window))?;
-    Some(locate::loop_values(l, v, i, pre, k0))
 }
 
 impl LocateArgs {
@@ -245,17 +208,8 @@ impl LocateArgs {
                 locate::window(&f, range.end, samples)
             }
         };
-        let values = measure(&c, &vc, l, &window, &f, k0);
-        let results = [
-            Located {
-                method: "reactance",
-                km: values.as_ref().and_then(|m| locate::reactance(m, z1)),
-            },
-            Located {
-                method: "Takagi",
-                km: values.as_ref().and_then(|m| locate::takagi(m, z1)),
-            },
-        ];
+        let values = locate::measure(&vc, c.time(), l, &window, &f, k0);
+        let results = locate::estimates(values.as_ref(), z1);
         let time_of = |i: usize| c.time()[i];
         let inception = time_of(f.inception);
         let (w0, w1) = (time_of(window.start()), time_of(window.end));

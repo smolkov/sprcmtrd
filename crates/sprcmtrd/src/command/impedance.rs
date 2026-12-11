@@ -7,39 +7,11 @@ use serde::Serialize;
 
 use super::{describe_window, trend_steps, voltage_current, window_at};
 use crate::analysis::Complex;
-use crate::analysis::impedance::{self, Loop};
-use crate::analysis::phasor;
+use crate::analysis::impedance::{Loop, LoopValue};
 use crate::args::{ImpedanceArgs, TableFormat};
 use crate::comtrade::{Comtrade, round12};
 use crate::context::Context;
 use crate::format::{key_values, rate, si, table, time};
-use crate::select::VoltageCurrent;
-
-/// Loop voltage (V), loop current (A) and impedance (Ω) of one loop.
-type LoopValue = (Complex, Complex, Complex);
-
-/// The voltage and current channels with the loops to measure.
-struct Setup<'a> {
-    vc: VoltageCurrent<'a>,
-    k0: Complex,
-    loops: Vec<Loop>,
-}
-
-impl Setup<'_> {
-    /// Impedance in Ω of each loop from the six phasors (`None` where a
-    /// phasor or the loop current is missing).
-    fn impedances(&self, phasors: &[Option<Complex>]) -> Vec<Option<LoopValue>> {
-        let scaled = self.vc.scaled(phasors);
-        self.loops
-            .iter()
-            .map(|&l| {
-                let (v, i) = scaled?;
-                let (lv, li) = impedance::loop_quantities(l, v, i, self.k0);
-                Some((lv, li, impedance::clean(impedance::impedance(lv, li)?)))
-            })
-            .collect()
-    }
-}
 
 #[derive(Serialize)]
 struct JsonLoop {
@@ -66,12 +38,12 @@ impl JsonLoop {
         let rms = |c: Complex| round12(c.abs() / 2f64.sqrt());
         Self {
             name: l.name(),
-            r: value.map(|(_, _, z)| round12(z.re)),
-            x: value.map(|(_, _, z)| round12(z.im)),
-            magnitude: value.map(|(_, _, z)| round12(z.abs())),
-            angle: value.map(|(_, _, z)| round12(z.arg().to_degrees())),
-            voltage: value.map(|(v, _, _)| rms(v)),
-            current: value.map(|(_, i, _)| rms(i)),
+            r: value.map(|x| round12(x.z.re)),
+            x: value.map(|x| round12(x.z.im)),
+            magnitude: value.map(|x| round12(x.z.abs())),
+            angle: value.map(|x| round12(x.z.arg().to_degrees())),
+            voltage: value.map(|x| rms(x.voltage)),
+            current: value.map(|x| rms(x.current)),
         }
     }
 }
@@ -117,12 +89,7 @@ impl ImpedanceArgs {
                 .collect::<anyhow::Result<_>>()?
         };
         let (voltage_ids, current_ids) = vc.ids();
-        let pair = vc.pair.clone();
-        let setup = Setup {
-            vc,
-            k0: Complex::from_polar(self.k0.magnitude, self.k0.angle.to_radians()),
-            loops,
-        };
+        let k0 = Complex::from_polar(self.k0.magnitude, self.k0.angle.to_radians());
         let frequency = self.frequency.unwrap_or(c.config.line_frequency);
         if frequency <= 0.0 {
             bail!("the recording has no line frequency; give it with --frequency");
@@ -151,9 +118,9 @@ impl ImpedanceArgs {
                     format!(
                         "{} [{}] · {} [{}]",
                         json.voltage.join(" "),
-                        pair.voltage.unit,
+                        vc.pair.voltage.unit,
                         json.current.join(" "),
-                        pair.current.unit
+                        vc.pair.current.unit
                     ),
                 ),
                 (
@@ -171,7 +138,7 @@ impl ImpedanceArgs {
         if self.trend {
             let (window, result) = trend_steps(
                 &c,
-                &setup.vc.channels,
+                &vc.channels,
                 self.from,
                 self.to,
                 self.step,
@@ -182,7 +149,7 @@ impl ImpedanceArgs {
             let rows: Vec<(f64, Vec<Option<LoopValue>>)> = result
                 .steps
                 .iter()
-                .map(|s| (s.time, setup.impedances(&s.phasors)))
+                .map(|s| (s.time, vc.impedances(&loops, &s.phasors, k0)))
                 .collect();
             json.samples = window.samples;
             match self.format {
@@ -191,14 +158,14 @@ impl ImpedanceArgs {
                         .iter()
                         .map(|(t, z)| JsonStep {
                             time_s: round12(*t),
-                            loops: setup.loops.iter().zip(z).map(|(&l, z)| JsonLoop::new(l, *z)).collect(),
+                            loops: loops.iter().zip(z).map(|(&l, z)| JsonLoop::new(l, *z)).collect(),
                         })
                         .collect();
                     outln!("{}", serde_json::to_string_pretty(&json)?)?;
                 }
                 TableFormat::Csv => {
                     let mut out = String::from("time_ms");
-                    for l in &setup.loops {
+                    for l in &loops {
                         let n = l.name().replace('-', "");
                         out += &format!(",{n}_r_ohm,{n}_x_ohm");
                     }
@@ -207,7 +174,7 @@ impl ImpedanceArgs {
                         out += &round12(t * 1e3).to_string();
                         for z in z {
                             match z {
-                                Some((_, _, z)) => out += &format!(",{},{}", round12(z.re), round12(z.im)),
+                                Some(LoopValue { z, .. }) => out += &format!(",{},{}", round12(z.re), round12(z.im)),
                                 None => out += ",,",
                             }
                         }
@@ -217,7 +184,7 @@ impl ImpedanceArgs {
                 }
                 TableFormat::Text => {
                     let mut headers = vec!["time".to_owned()];
-                    for l in &setup.loops {
+                    for l in &loops {
                         headers.push(format!("{} R", l.name()));
                         headers.push(format!("{} X", l.name()));
                     }
@@ -228,7 +195,7 @@ impl ImpedanceArgs {
                             let mut r = vec![time(*t, span.max(1e-3))];
                             for z in z {
                                 match z {
-                                    Some((_, _, z)) => r.extend([si(z.re), si(z.im)]),
+                                    Some(LoopValue { z, .. }) => r.extend([si(z.re), si(z.im)]),
                                     None => r.extend(["-".to_owned(), "-".to_owned()]),
                                 }
                             }
@@ -254,30 +221,19 @@ impl ImpedanceArgs {
         }
 
         let window = window_at(&c, self.at, self.cycles, frequency)?;
-        let phasors: Vec<Option<Complex>> = setup
-            .vc
-            .channels
-            .iter()
-            .map(|ch| phasor::phasor(ch, c.time(), &window, side).ok())
-            .collect();
-        let values = setup.impedances(&phasors);
+        let values = vc.impedances(&loops, &vc.phasors(c.time(), &window, side), k0);
         let (t0, t1) = (c.time()[window.start()], c.time()[window.end]);
         json.samples = window.samples;
         match self.format {
             TableFormat::Json => {
                 json.from_s = Some(round12(t0));
                 json.at_s = Some(round12(t1));
-                json.loops = setup
-                    .loops
-                    .iter()
-                    .zip(&values)
-                    .map(|(&l, v)| JsonLoop::new(l, *v))
-                    .collect();
+                json.loops = loops.iter().zip(&values).map(|(&l, v)| JsonLoop::new(l, *v)).collect();
                 outln!("{}", serde_json::to_string_pretty(&json)?)?;
             }
             TableFormat::Csv => {
                 let mut out = String::from("loop,voltage_v,current_a,r_ohm,x_ohm,z_ohm,angle_deg\n");
-                for (l, v) in setup.loops.iter().zip(&values) {
+                for (l, v) in loops.iter().zip(&values) {
                     let j = JsonLoop::new(*l, *v);
                     let f = |x: Option<f64>| x.map_or_else(String::new, |x| x.to_string());
                     out += &format!(
@@ -296,19 +252,18 @@ impl ImpedanceArgs {
             TableFormat::Text => {
                 out!("{}", header(&describe_window(&window, t0, t1, self.cycles, frequency)))?;
                 let headers = [
-                    format!("V [{}]", pair.voltage.unit),
-                    format!("I [{}]", pair.current.unit),
+                    format!("V [{}]", vc.pair.voltage.unit),
+                    format!("I [{}]", vc.pair.current.unit),
                 ];
-                let rows: Vec<Vec<String>> = setup
-                    .loops
+                let rows: Vec<Vec<String>> = loops
                     .iter()
                     .zip(&values)
                     .map(|(l, v)| match v {
                         // Loop V and I in the channels' units, so they can be compared with the plots.
-                        Some((lv, li, z)) => vec![
+                        Some(LoopValue { voltage, current, z }) => vec![
                             l.name().to_owned(),
-                            si(lv.abs() / 2f64.sqrt() / setup.vc.voltage_factor),
-                            si(li.abs() / 2f64.sqrt() / setup.vc.current_factor),
+                            si(voltage.abs() / 2f64.sqrt() / vc.voltage_factor),
+                            si(current.abs() / 2f64.sqrt() / vc.current_factor),
                             si(z.re),
                             si(z.im),
                             si(z.abs()),
