@@ -82,6 +82,14 @@ The `frequency` items, the `harmonics` window and the TUI overlay were built in 
 
 ## Webserver ui ideas
 
+## egui ui ideas
+
+* [ ] Desktop viewer `sprcmtrd-egui` with what the TUI does. See `rfcs/0006-egui-interface.md` (draft).
+
+## Dioxus ui ideas
+
+* [ ] One responsive app `sprcmtrd-dioxus` for desktop and Android. See `rfcs/0007-dioxus-interface.md` (draft).
+
 ## Tauri ui ideas
 
 
