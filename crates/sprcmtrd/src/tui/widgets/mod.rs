@@ -850,10 +850,7 @@ mod tests {
         let mut app = app();
         let mut picker = Picker::new(".".into(), String::new(), true, false, 0);
         for i in 0..n {
-            picker.push(PickerEntry::Dir {
-                name: format!("dir{i}"),
-                path: format!("dir{i}").into(),
-            });
+            picker.push(PickerEntry::dir(format!("dir{i}"), format!("dir{i}").into()));
         }
         app.overlay = Some(Overlay::Picker(picker));
         app

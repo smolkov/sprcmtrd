@@ -900,8 +900,14 @@ Opens at start when no file is given, and with `o`.
   this directory only.
 - `Ctrl+b` shows only valid recordings, hiding those whose configuration or data
   fails to load (like `list --valid`); press it again to show all.
-- Type to filter (case-insensitive substring); start with `/` for a regular
-  expression, e.g. `/^station_b/.*2026`.
+- Type what you know, in any order: words from the path, station, device, start
+  time, circuits or channels, e.g. `line4 2026-10`. All words must match;
+  `line4`, `LINE_4` and `Line 4` are the same, and `ä ö ü ß` are `ae oe ue ss`.
+- Quotes keep words together: `"line 4"`. `name:`, `station:`, `device:`,
+  `date:`, `circuit:` or `channel:` before a word searches only there, e.g.
+  `station:north`.
+- Start with `/` for a regular expression on the path, e.g.
+  `/^station_b/.*2026`.
 - `↑`/`↓` select, `Ctrl+↑`/`Ctrl+↓` or `PgUp`/`PgDn` move 10 entries, `Home`/`End`
   go to the first and last entry.
 - The bottom line shows the selected entry's position (`12 / 512 entries`;

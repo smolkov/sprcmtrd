@@ -53,7 +53,8 @@ src/analysis/   signal analysis: phasor.rs (Window, DFT), sequence.rs, complex.r
 src/format/     text formatting: si, time, rate, bytes, table, key_values, summary
 src/select.rs   channels, windows, V/I groups by user input; select::Error
 src/view/       viewer state, drawn by the TUI: recording.rs (channels, zoom, cursor),
-                plot.rs (PlotView, lines to draw), picker.rs (file picker entries, scan)
+                plot.rs (PlotView, lines to draw), picker.rs (file picker entries, scan),
+                query.rs (search text of the file picker)
 src/error.rs    comtrade::Error
 tests/          layering.rs (allowed dependencies and module layers)
 

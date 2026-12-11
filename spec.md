@@ -927,6 +927,7 @@ crates/sprcmtrd-core/  the library: no user interface
       recording.rs     loaded recording: visible channels, zoom, pan, cursor
       plot.rs          the views (PlotView), lines and values to draw in them
       picker.rs        file picker entries, their filter and directory scan
+      query.rs         search text of the file picker: words, fields, comparing
 crates/sprcmtrd/       the program: command line and TUI
   src/
     main.rs            entry point: parse args, set up logging, dispatch
@@ -1319,8 +1320,18 @@ help overlay are generated from it.
   same check as `list --valid` (configuration and data load completely). The
   choice is kept when changing directories; the title shows `valid only` while it
   is on. Toggling restarts the scan, which then reads every `.dat` and is slower.
-- Filtering on the relative path: case-insensitive substring by default; regex when the query starts
-  with `/` (invalid regex shows an error in the overlay, list stays unchanged).
+- Search: words separated by spaces; all must match, each in any field: `name`
+  (relative path), `station`, `device`, `date` (start time as shown), `circuit`
+  and `channel` (ids) of the analog and binary channels. Directories and
+  unreadable recordings have only `name`. `"…"` makes one word of several (a
+  missing closing quote is fine); a field's name and `:` before a word searches
+  only there, any other prefix is text, a prefix without a word is ignored.
+  Query and fields are compared in the same form: lower case, `ä ö ü ß` as
+  `ae oe ue ss`, `_ - . / \ :` and spaces as one space, a space between a letter
+  and a digit; a word matches if the field contains it. No file is read while
+  typing. An empty query shows all entries in scan order.
+- A query starting with `/` is a regex on the relative path (invalid regex shows
+  an error in the overlay, list stays unchanged).
 - Each row: file name, station, start time, #channels (from `.cfg` only).
 - `↑`/`↓` select, `Ctrl+↑`/`Ctrl+↓` or `PgUp`/`PgDn` move 10 entries, `Home`/`End`
   go to the first and last entry, `Enter` open, `Backspace` on empty input goes to
