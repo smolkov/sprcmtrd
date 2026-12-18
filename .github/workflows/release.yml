@@ -52,7 +52,7 @@ jobs:
       # sprcmtrd-egui isn't published there.
       - run: cargo package -p sprcmtrd-core -p sprcmtrd --locked
       # Advisories, yanked crates, licenses of the sources (as deny.yml).
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny@0.20.2
       - run: cargo deny --locked check advisories bans sources
@@ -99,7 +99,7 @@ jobs:
           done
       # Debian packages for the Linux targets (settings in crates/sprcmtrd/Cargo.toml).
       - if: runner.os == 'Linux'
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deb@3.8.0
       - if: runner.os == 'Linux'
